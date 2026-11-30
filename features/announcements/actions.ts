@@ -4,6 +4,7 @@ import { createSafeActionClient } from "next-safe-action";
 import z from "zod";
 import { revalidatePath } from "next/cache";
 import { resolveStorageUrl } from "@/utils/uploadFiles";
+import { createClient } from "@/utils/supabase/server";
 import { requirePermission } from "@/utils/permissions";
 
 const actionClient = createSafeActionClient();
@@ -92,15 +93,26 @@ export const deleteAnnouncement = actionClient
     }
   });
 
+export async function readAnnouncementRefreshToken() {
+  // The invoker RPC checks announcements.view using the authenticated request and applies RLS.
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("announcement_refresh_token");
+  if (error?.code === "42501" || error?.code === "PGRST301") return null;
+  if (error) throw new Error(error.message);
+  return data as string;
+}
+
 export const fetchAnnouncements = actionClient.inputSchema(z.object({
   scheduledPage: z.number().int().min(1).max(100000).default(1),
   expiredPage: z.number().int().min(1).max(100000).default(1),
   reviewPage: z.number().int().min(1).max(100000).default(1),
 })).action(async ({ parsedInput }) => {
   const { supabase } = await requirePermission("announcements", "view");
+  const refresh = await supabase.rpc("announcement_refresh_token");
+  if (refresh.error) throw new Error(refresh.error.message);
   const now = new Date().toISOString();
   const fields = "id,review_state,revision,publish_at,title,description,poster_url,poster_alt,call_to_action_link,call_to_action_caption,expires_at,created_at,display_order";
-  const base = () => supabase.from("announcements").select(fields, { count: "exact" })
+  const base = (withCount = true) => supabase.from("announcements").select(fields, withCount ? { count: "exact" } : undefined)
     .order("display_order", { ascending: true, nullsFirst: false }).order("id");
   const [scheduled, expired, review] = await Promise.all([
     base().eq("review_state", "approved").gt("publish_at", now).range((parsedInput.scheduledPage - 1) * 50, parsedInput.scheduledPage * 50 - 1),
@@ -112,12 +124,12 @@ export const fetchAnnouncements = actionClient.inputSchema(z.object({
   // The live rotation is a single reorderable form. Load only active rows, in database pages.
   const live: Announcement[] = [];
   for (let offset = 0; ; offset += 500) {
-    const { data, error } = await base().eq("review_state", "approved").or(`publish_at.is.null,publish_at.lte.${now}`).gt("expires_at", now).range(offset, offset + 499);
+    const { data, error } = await base(false).eq("review_state", "approved").or(`publish_at.is.null,publish_at.lte.${now}`).gt("expires_at", now).range(offset, offset + 499);
     if (error) throw new Error(error.message);
     live.push(...(data ?? []) as unknown as Announcement[]);
     if (!data || data.length < 500) break;
   }
-  return { live, scheduled: scheduled.data as unknown as Announcement[], expired: expired.data as unknown as Announcement[],
+  return { refreshToken: refresh.data as string, live, scheduled: scheduled.data as unknown as Announcement[], expired: expired.data as unknown as Announcement[],
     scheduledTotal: scheduled.count ?? 0, expiredTotal: expired.count ?? 0, review: review.data as unknown as Announcement[], reviewTotal: review.count ?? 0 };
 });
 

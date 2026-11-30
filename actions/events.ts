@@ -33,8 +33,14 @@ async function mutate(
     p_request_id: requestId,
   });
   if (error) throw new Error(error.message);
-  revalidatePath("/dashboard", "layout");
-  return data as { id: number; schedule_id: string | null };
+  const result = data as { id: number; schedule_id: string | null };
+  revalidatePath("/dashboard");
+  revalidatePath("/dashboard/events");
+  revalidatePath("/dashboard/events/library");
+  revalidatePath(`/dashboard/events/${result.id}`, "layout");
+  revalidatePath("/dashboard/posts");
+  revalidatePath("/dashboard/posts/[campaignId]", "page");
+  return result;
 }
 export const saveBaseEvent = client
   .inputSchema(saveEventSchema)

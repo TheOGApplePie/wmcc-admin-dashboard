@@ -134,10 +134,11 @@ export async function runCampaignGeneration(
     };
   // RRULE supplies dates directly from the event's current schedules.
   const through = fromZonedTime(`${addCalendarDays(coverageEnd, 15)}T00:00:00`, SOCIAL_TIME_ZONE).toISOString();
-  const dates = ( await readScheduleDates(supabase, null, through, event.id, true))
-    .sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
+  const dates = await readScheduleDates(supabase, null, through, event.id, true);
+  const now = Date.now();
+  const dateIndex = new Map(dates.map((date, index) => [date.id, index]));
   const occurrences = dates.filter(
-    (date) => Date.parse(date.start_at) > Date.now(),
+    (date) => Date.parse(date.start_at) > now,
   );
   const first = dates[0];
   const next = occurrences[0];
@@ -166,7 +167,7 @@ export async function runCampaignGeneration(
         eventOccurrenceAt: occurrence.start_at,
         today,
         isFirstOccurrence: occurrence.id === launch,
-        previousOccurrenceAt: dates[dates.findIndex((date) => date.id === occurrence.id) - 1]?.start_at,
+        previousOccurrenceAt: dates[(dateIndex.get(occurrence.id) ?? 0) - 1]?.start_at,
       }).map((proposal) => ({
         ...proposal,
         generationKey: `${campaignId}:${occurrence.id}:${proposal.milestone}`,
@@ -182,15 +183,11 @@ export async function runCampaignGeneration(
     );
   const occupied = await readOccupiedSlots(supabase, today, coverageEnd);
   const { planned, suppressed } = planProposalSlots(raw, occupied, [today, campaign.starts_on].filter(Boolean).sort().at(-1) as string);
+  const sourceByKey = new Map(raw.map(proposal => [proposal.generationKey, proposal]));
+  const occurrenceByStart = new Map(occurrences.map(occurrence => [`${occurrence.schedule_id}:${occurrence.start_at}`, occurrence]));
   const proposals = planned.flatMap((proposal, sequence) => {
-    const source = raw.find(
-      (item) => item.generationKey === proposal.generationKey,
-    )!;
-    const occurrence = occurrences.find(
-      (item) =>
-        item.schedule_id === source.eventScheduleId &&
-        item.start_at === source.eventOccurrenceAt,
-    )!;
+    const source = sourceByKey.get(proposal.generationKey)!;
+    const occurrence = occurrenceByStart.get(source.eventScheduleId + ":" + source.eventOccurrenceAt)!;
     return proposal.channels.map(channel => ({
       ...proposal,
       channels: [channel],

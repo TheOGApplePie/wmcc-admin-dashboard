@@ -6,8 +6,6 @@ import { useRouter } from "next/navigation";
 import { getSocialCalendarPosts } from "@/actions/socialCampaigns";
 import { useEffect, useState } from "react";
 import type {
-  AdminUserOption,
-  CampaignEventOption,
   CampaignStatus,
   SocialCalendarPost,
   SocialCampaignSummary,
@@ -16,6 +14,7 @@ import SocialPostsCalendar, {
   CHANNEL_LABEL,
   SLOT_LABEL,
 } from "./SocialPostsCalendar";
+import { useCampaignEditorOptions } from "./useCampaignEditorOptions";
 import { CampaignForm } from "./CampaignForm";
 import ManualPostModal from "./ManualPostModal";
 import PostStatusBadge from "./PostStatusBadge";
@@ -24,8 +23,6 @@ import WhatsAppAccountButton from "./WhatsAppAccountButton";
 export default function CampaignsClient({
   initialCampaigns, statusFilter, page, total,
   calendarDeliveries,
-  events,
-  adminUsers,
   canEdit,
   canPublish,
   canDelete,
@@ -33,16 +30,16 @@ export default function CampaignsClient({
   initialCampaigns: SocialCampaignSummary[];
   statusFilter: CampaignStatus | "current" | "all"; page: number; total: number;
   calendarDeliveries: SocialCalendarPost[];
-  events: CampaignEventOption[];
-  adminUsers: AdminUserOption[];
   canEdit: boolean;
   canPublish: boolean;
   canDelete: boolean;
 }>) {
   const [campaigns, setCampaigns] = useState(initialCampaigns);
+  const [calendarRefresh, setCalendarRefresh] = useState(0);
   const [deliveries, setDeliveries] = useState(calendarDeliveries);
   const router = useRouter();
   const [campaignsCollapsed, setCampaignsCollapsed] = useState(false);
+  const { options, load } = useCampaignEditorOptions();
   const [creating, setCreating] = useState(false);
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(
     null,
@@ -114,7 +111,7 @@ export default function CampaignsClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCreating(true)}
+                  onClick={() => { setCreating(true); void load(); }}
                   className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white"
                 >
                   New campaign
@@ -132,10 +129,14 @@ export default function CampaignsClient({
             </button>
           </div>
         </div>
-        {creating && (
+        {creating && canEdit && !options && <div role="status">
+          <button type="button" onClick={() => void load()}>Load campaign options</button>
+          <button type="button" onClick={() => setCreating(false)}>Cancel</button>
+        </div>}
+        {creating && canEdit && options && (
           <CampaignForm
-            events={events}
-            adminUsers={adminUsers}
+            events={options.events}
+            adminUsers={options.adminUsers}
             onCancel={() => setCreating(false)}
             onCreated={(campaign) => {
               setCampaigns((current) => [campaign, ...current]);
@@ -146,7 +147,7 @@ export default function CampaignsClient({
         )}
         <div className="flex flex-col items-start gap-5 xl:flex-row">
           <SocialPostsCalendar
-            deliveries={deliveries}
+            deliveries={deliveries} refreshKey={calendarRefresh}
             campaignStatus={statusFilter}
             campaignId={selectedCampaignId}
             canEdit={canEdit}
@@ -312,7 +313,7 @@ export default function CampaignsClient({
             initialDate={manualPostSeed.date}
             canPublish={canPublish}
             onClose={() => setManualPostSeed(null)}
-            onCreated={setDeliveries}
+            onCreated={(posts) => { setDeliveries(posts); setCalendarRefresh(value => value + 1); }}
           />
         )}
       </div>

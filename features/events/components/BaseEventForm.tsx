@@ -84,10 +84,7 @@ export function BaseEventForm({
           ? "Event details saved."
           : "Draft created. Add a schedule when ready.",
       );
-      startRefresh(() => {
-        if (!event) router.push(`/dashboard/events/${result?.data?.data?.id}`);
-        router.refresh();
-      });
+      if (!event) startRefresh(() => router.push(`/dashboard/events/${result?.data?.data?.id}`));
     } catch (e) {
       setError(errorMessage(e));
     } finally {

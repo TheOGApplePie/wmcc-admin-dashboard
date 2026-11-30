@@ -3,7 +3,7 @@ import { z } from "zod";
 import { librarySorts, type LibraryFilters } from "./filters";
 
 export const libraryCursorSchema = z.object({
-  v: z.literal(1), sort: z.enum(librarySorts), q: z.string(), status: z.string(),
+  v: z.union([z.literal(1), z.literal(2)]), sort: z.enum(librarySorts), q: z.string(), status: z.string(),
   referenceAt: z.iso.datetime(), snapshot: z.string().regex(/^[a-f0-9]{64}$/),
   last: z.object({ at: z.iso.datetime({ offset: true }).nullable(), id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
 });

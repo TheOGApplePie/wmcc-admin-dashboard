@@ -11,3 +11,5 @@ Mandatory for all new features and refactors throughout this repository:
 - Identify encountered violations. Refactor those relevant to the task or explicitly authorized; explain justified exceptions briefly.
 
 See docs/processing-boundaries.md for the application audit and verification instructions.
+
+See [Database performance engineering](docs/database-performance/README.md) for request budgets, regression checks, and release verification.

@@ -43,6 +43,7 @@ export default function CampaignScheduleModal({
   const needsLaunchDecision = Boolean(
     campaign.event_id && !campaign.launch_decision_made,
   );
+  const [calendarRefresh, setCalendarRefresh] = useState(0);
   const campaignPosts = deliveries.filter(
     (delivery) => delivery.campaign_id === campaign.id,
   );
@@ -104,6 +105,7 @@ export default function CampaignScheduleModal({
             "Schedule generated, but refreshing failed. Reopen the calendar to retry.",
         );
       onDeliveriesChanged(refreshed.data.data ?? deliveries);
+      setCalendarRefresh(value => value + 1);
       const suppressed = result.data.data?.suppressed ?? 0;
       if (suppressed) setError(`${suppressed} reminders could not be assigned a slot or overlapped another reminder. Review the campaign calendar and add posts where needed.`);
       const inserted = result.data.data?.inserted ?? 0;
@@ -234,7 +236,7 @@ export default function CampaignScheduleModal({
           </div>
         )}
         <SocialPostsCalendar
-          deliveries={deliveries}
+          deliveries={deliveries} refreshKey={calendarRefresh}
           previewPosts={previewPosts}
           campaignId={null}
           highlightCampaignId={campaign.id}

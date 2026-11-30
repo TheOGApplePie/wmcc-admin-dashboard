@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { useCan } from "@/store/hooks";
 import { torontoInputToUtc } from "@/app/utils/date";
@@ -13,7 +12,6 @@ export function RegistrationAvailability({ eventId, availability }: Readonly<{ e
   const [date, setDate] = useState("");
   const [busy, setBusy] = useState(false);
   const canEdit = useCan("events.edit");
-  const router = useRouter();
   let label = "Closed";
   if (!availability.configured) label = "Not configured";
   else if (availability.effective_open) label = "Open";
@@ -31,7 +29,7 @@ export function RegistrationAvailability({ eventId, availability }: Readonly<{ e
       if (!result?.data?.success) throw new Error(result?.data?.error || result?.serverError || "Unable to update registration settings.");
       const messages = { schedule: "Reopening scheduled.", close: "Registration closed.", open: "Registration opened." };
       toast.success(messages[action]);
-      setDate(""); router.refresh();
+      setDate("");
     } catch (error) { toast.error(error instanceof Error ? error.message : "Unable to update registration settings."); }
     finally { setBusy(false); }
   };
