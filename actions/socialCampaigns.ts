@@ -4,9 +4,13 @@ import { initializePlatformDefaults } from "@/features/socialCampaigns/lib/platf
 import { z } from "zod";
 import {
   CALENDAR_POST_FIELDS,
+  CALENDAR_SUMMARY_FIELDS,
+  calendarSummary,
   calendarPost,
   readCalendarPost,
+  readCalendarPosts,
 } from "@/features/socialCampaigns/calendarPosts";
+import { readCampaign, readCampaigns, SELECT } from "@/features/socialCampaigns/readCampaigns";
 import { SocialPostQuery } from "@/features/socialCampaigns/lib/query";
 import { createSafeActionClient } from "next-safe-action";
 import { revalidatePath } from "next/cache";
@@ -23,7 +27,6 @@ import {
   type CampaignEventOption,
   type AdminUserOption,
   type SocialCampaign,
-  type SocialCampaignSummary,
 } from "@/app/schemas/socialCampaigns";
 import { assertInstagramImageUrl } from "@/features/socialCampaigns/instagram/imageValidation";
 import { runCampaignGeneration } from "@/features/socialCampaigns/generation/runCampaignGeneration";
@@ -46,8 +49,7 @@ import { CopyPostDetailsZod } from "@/features/socialCampaigns/lib/copyPostDetai
 
 const actionClient = createSafeActionClient();
 const REVALIDATE = "/dashboard/posts";
-const SELECT =
-  "*, events(title, publication_status, event_schedules(id, recurrence_rule_id))";
+
 
 type SocialMediaItemInput = { url: string; alt_text: string };
 
@@ -179,22 +181,8 @@ export const getSocialCampaigns = actionClient
   .action(async ({ parsedInput }) => {
     try {
       const { supabase } = await requirePermission("social", "view");
-      let query = supabase
-        .from("social_campaigns")
-        .select("id,name,description,status,created_at", { count: "exact" });
-      if (parsedInput.status === "current")
-        query = query.neq("status", "archived");
-      else if (parsedInput.status !== "all")
-        query = query.eq("status", parsedInput.status);
-      const { data, error, count } = await query
-        .order("created_at", { ascending: false })
-        .order("id")
-        .range((parsedInput.page - 1) * 30, parsedInput.page * 30 - 1);
-      if (error) throw new Error(error.message);
-      return {
-        ...ok((data ?? []) as SocialCampaignSummary[]),
-        total: count ?? 0,
-      };
+      const { campaigns, total } = await readCampaigns(supabase, parsedInput.status, parsedInput.page);
+      return { ...ok(campaigns), total };
     } catch (error) {
       return fail(
         error instanceof Error ? error.message : String(error),
@@ -203,16 +191,14 @@ export const getSocialCampaigns = actionClient
     }
   });
 
-export const getSocialCalendarPosts = actionClient
-  .inputSchema(SocialPostQuery.optional())
-  .action(async ({ parsedInput }) => {
+export const getSocialCalendarRange = actionClient
+  .inputSchema(SocialPostQuery)
+  .action(async ({ parsedInput: input }) => {
     try {
-      const input = SocialPostQuery.parse(parsedInput ?? {});
+      if (!input.from || !input.through) throw new Error("A calendar range is required.");
       const { supabase } = await requirePermission("social", "view");
-      let query = supabase
-        .from("social_posts")
-        .select(CALENDAR_POST_FIELDS, { count: "exact" })
-        .neq("status", "cancelled");
+      let query = supabase.from("social_posts").select(CALENDAR_SUMMARY_FIELDS)
+        .neq("status", "cancelled").gte("scheduled_date", input.from).lt("scheduled_date", input.through);
       if (input.campaignId) query = query.eq("campaign_id", input.campaignId);
       if (input.excludeCampaignId)
         query = query.neq("campaign_id", input.excludeCampaignId);
@@ -223,56 +209,38 @@ export const getSocialCalendarPosts = actionClient
       if (input.platform !== "all")
         query = query.eq("schedule_platform", input.platform);
       if (input.status !== "all") query = query.eq("status", input.status);
-      if (input.copySourceId || input.copyTargets) {
-        const { data: allowed, error: permissionError } = await supabase.rpc(
-          "has_perm",
-          { p_module: "social", p_action: "publish" },
-        );
-        if (permissionError) throw new Error(permissionError.message);
-        query = query
-          .not("social_campaigns.status", "in", "(archived,completed)");
-        if (input.copySourceId) query = query.neq("id", input.copySourceId);
-        query = query.is("provider_processing_started_at", null);
-        query = allowed
-          ? query.or(
-              `status.in.(draft,proposed),and(status.eq.failed,retryable.eq.false,next_attempt_at.is.null,external_id.is.null),and(status.eq.scheduled,scheduled_at.gt.${new Date().toISOString()})`,
-            )
-          : query.or("status.in.(draft,proposed),and(status.eq.failed,retryable.eq.false,next_attempt_at.is.null,external_id.is.null)");
-      }
-      // Default reads are bounded to the current calendar month, including its grid padding.
-      // Campaign-specific lists are separately paginated and include unscheduled drafts.
-      if (!input.campaignId && !input.from && !input.through) {
-        const now = new Date();
-        input.from = new Date(
-          Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), -6),
-        )
-          .toISOString()
-          .slice(0, 10);
-        input.through = new Date(
-          Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 8),
-        )
-          .toISOString()
-          .slice(0, 10);
-      }
-      if (input.from) query = query.gte("scheduled_date", input.from);
-      if (input.through) query = query.lt("scheduled_date", input.through);
-      const { data, error, count } = await query
-        .order("scheduled_date", { nullsFirst: false })
-        .order("time_slot")
-        .order("id")
-        .range(
-          (input.page - 1) * input.pageSize,
-          input.page * input.pageSize - 1,
-        );
+      const offset = (input.page - 1) * input.pageSize;
+      const { data, error } = await query.order("scheduled_date").order("time_slot").order("id")
+        .range(offset, offset + input.pageSize);
       if (error) throw new Error(error.message);
-      const deliveries = (data ?? []).map((row) =>
-        calendarPost(row as unknown as Parameters<typeof calendarPost>[0]),
-      );
-      return {
-        ...ok(deliveries),
-        total: count ?? 0,
-        hasMore: input.page * input.pageSize < (count ?? 0),
-      };
+      const rows = data ?? [];
+      return { ...ok(rows.slice(0, input.pageSize).map(row => calendarSummary(
+        row as unknown as Parameters<typeof calendarSummary>[0],
+      ))), hasMore: rows.length > input.pageSize };
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error), "Failed to load the social calendar.");
+    }
+  });
+
+export const getSocialCalendarPost = actionClient
+  .inputSchema(z.uuid())
+  .action(async ({ parsedInput: id }) => {
+    try {
+      const { supabase } = await requirePermission("social", "view");
+      return ok(await readCalendarPost(supabase, id));
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error), "Failed to load the post.");
+    }
+  });
+
+export const getSocialCalendarPosts = actionClient
+  .inputSchema(SocialPostQuery.optional())
+  .action(async ({ parsedInput }) => {
+    try {
+      const input = SocialPostQuery.parse(parsedInput ?? {});
+      const { supabase } = await requirePermission("social", "view");
+      const { posts, total, hasMore } = await readCalendarPosts(supabase, input);
+      return { ...ok(posts), total, hasMore };
     } catch (error) {
       return fail(
         error instanceof Error ? error.message : String(error),
@@ -677,13 +645,7 @@ export const getSocialCampaign = actionClient
   .action(async ({ parsedInput }) => {
     try {
       const { supabase } = await requirePermission("social", "view");
-      const { data, error } = await supabase
-        .from("social_campaigns")
-        .select(SELECT)
-        .eq("id", parsedInput.id)
-        .single();
-      if (error) throw new Error(error.message);
-      return ok(data as SocialCampaign);
+      return ok(await readCampaign(supabase, parsedInput.id));
     } catch (error) {
       return fail(
         error instanceof Error ? error.message : String(error),

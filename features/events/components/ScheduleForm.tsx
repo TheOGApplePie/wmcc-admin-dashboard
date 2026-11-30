@@ -10,8 +10,7 @@ import {
 
 import { useRequestId } from "../hooks/useRequestId";
 
-import { useEffect, useRef, useState, useTransition, type SubmitEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import toast from "react-hot-toast";
 import { Temporal } from "temporal-polyfill";
 import { saveEventSchedule } from "@/actions/events";
@@ -50,15 +49,13 @@ export function ScheduleForm({
   onClose: () => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
-  const router = useRouter();
   const [baselineVersion] = useState(schedule?.version);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const canEdit = useCan("events.edit");
-  const [refreshing, startRefresh] = useTransition();
   const [saved, setSaved] = useState(false);
-  useEffect(() => { if (saved && !refreshing) onClose(); }, [saved, refreshing, onClose]);
-  const tracked = useTrackedForm("schedule", formRef, busy || refreshing, onClose);
+  useEffect(() => { if (saved) onClose(); }, [saved, onClose]);
+  const tracked = useTrackedForm("schedule", formRef, busy, onClose);
   const requestId = useRequestId();
   const remainingCount =
     schedule?.recurrence_rule?.count && splitFrom
@@ -153,7 +150,6 @@ export function ScheduleForm({
       tracked.commit();
       toast.success("Schedule saved.");
       setSaved(true);
-      startRefresh(() => router.refresh());
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -163,7 +159,7 @@ export function ScheduleForm({
   return (
     <form
       ref={formRef}
-      aria-busy={busy || refreshing}
+      aria-busy={busy}
       onSubmit={save}
       onChange={tracked.changed}
       className="space-y-4 rounded-2xl border border-line bg-surface p-5"

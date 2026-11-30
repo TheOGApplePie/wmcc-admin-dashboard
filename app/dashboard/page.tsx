@@ -26,9 +26,7 @@ export default async function Dashboard() {
   const canViewEvents = access.permissions["events.view"] ?? false;
   const canViewSocial = access.permissions["social.view"] ?? false;
   const canViewFeedback = access.permissions["feedback.view"] ?? false;
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const viewerId = access.profile?.id;
 
   const now = new Date();
   const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,13 +41,13 @@ export default async function Dashboard() {
             ).toISOString(),
           )
         : Promise.resolve([]),
-      user?.id && canViewSocial
+      viewerId && canViewSocial
         ? supabase
             .from("social_posts")
             .select(
               "id, title, channel, time_slot, scheduled_at, status", { count: "exact" },
             )
-            .eq("assigned_to", user.id)
+            .eq("assigned_to", viewerId)
             .in("status", ["draft", "scheduled"])
             .gte("scheduled_at", new Date().toISOString())
             .order("scheduled_at")
@@ -168,7 +166,7 @@ export default async function Dashboard() {
               <CardHead
                 title="My Next Posts"
                 subtitle={
-                  user ? "Assigned to you" : "Sign in to see your posts"
+                  viewerId ? "Assigned to you" : "Sign in to see your posts"
                 }
                 action={
                   <Link

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CalendarPostSummary } from "../calendarPosts";
 import FullCalendar, { useCalendarController } from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
 import interactionPlugin from "@fullcalendar/react/interaction";
@@ -8,7 +9,7 @@ import themePlugin from "@fullcalendar/react/themes/classic";
 import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/classic/theme.css";
 import type { SocialCalendarPost } from "@/app/schemas/socialCampaigns";
-import { getSocialCalendarPosts } from "@/actions/socialCampaigns";
+import { getSocialCalendarPost, getSocialCalendarRange } from "@/actions/socialCampaigns";
 import { scheduledAtFor } from "@/features/socialCampaigns/scheduling/slots";
 import PostStatusBadge from "./PostStatusBadge";
 import CalendarSelectionActions from "./CalendarSelectionActions";
@@ -37,7 +38,7 @@ export const SLOT_LABEL = {
 } as const;
 
 export default function SocialPostsCalendar({
-  deliveries,
+  deliveries, refreshKey = 0,
   previewPosts = [],
   campaignId,
   canEdit,
@@ -52,6 +53,7 @@ export default function SocialPostsCalendar({
   onCopied, campaignStatus = "all",
 }: Readonly<{
   deliveries: SocialCalendarPost[];
+  refreshKey?: number;
   campaignStatus?: "all" | "current" | SocialCalendarPost["campaign_status"];
   previewPosts?: SocialCalendarPost[]; campaignId: string | null;
   canEdit: boolean;
@@ -80,7 +82,7 @@ export default function SocialPostsCalendar({
   }, [controller, firstPreviewDate]);
   const previewIds = useMemo(() => new Set(previewPosts.map((post) => post.id)), [previewPosts]);
   const [range, setRange] = useState<{ from: string; through: string } | null>(null);
-  const [loadedPosts, setLoadedPosts] = useState<SocialCalendarPost[]>([]);
+  const [loadedPosts, setLoadedPosts] = useState<CalendarPostSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -90,9 +92,9 @@ export default function SocialPostsCalendar({
     async function load() {
       setLoading(true); setLoadError(null);
       try {
-        const rows: SocialCalendarPost[] = [];
+        const rows: CalendarPostSummary[] = [];
         for (let page = 1; ; page++) {
-          const result = await getSocialCalendarPosts({ ...range, page, pageSize: 200, platform, status: postStatus,
+          const result = await getSocialCalendarRange({ ...range, page, pageSize: 200, platform, status: postStatus,
             campaignId: campaignId ?? (campaignFilter === "this" ? highlightCampaignId ?? undefined : undefined),
             excludeCampaignId: campaignFilter === "other" ? highlightCampaignId ?? undefined : undefined,
             campaignStatus,
@@ -108,12 +110,25 @@ export default function SocialPostsCalendar({
     }
     void load();
     return () => { cancelled = true; };
-  }, [range, platform, postStatus, campaignId, highlightCampaignId, campaignFilter, campaignStatus, deliveries, reload]);
+  }, [range, platform, postStatus, campaignId, highlightCampaignId, campaignFilter, campaignStatus, refreshKey, reload]);
   // Generated previews are a bounded, unsaved form value; their display filters stay local.
   const visible = useMemo(() => loading ? [] : [...loadedPosts, ...previewPosts.filter(post =>
     (platform === "all" || post.schedule_platform === platform) && (postStatus === "all" || post.status === postStatus) &&
     (!range || Boolean(post.scheduled_date && post.scheduled_date >= range.from && post.scheduled_date < range.through)) &&
     campaignFilter !== "other")], [loadedPosts, previewPosts, platform, postStatus, range, campaignFilter, loading]);
+  const editRequest = useRef(0);
+  useEffect(() => () => { editRequest.current += 1; }, [range, platform, postStatus, campaignId, campaignFilter]);
+  async function openPost(post: CalendarPostSummary) {
+    const request = ++editRequest.current;
+    try {
+      const result = await getSocialCalendarPost(post.id);
+      if (editRequest.current !== request) return;
+      if (!result?.data?.data || result.data.error) throw new Error("Could not load the post.");
+      onEditDelivery(result.data.data);
+    } catch {
+      if (editRequest.current === request) setLoadError("Could not load the post.");
+    }
+  }
   const selectedPosts = visible.filter((post) => selectedIds.has(post.id) && !previewIds.has(post.id) && post.scheduled_date && post.time_slot);
   const events = useMemo(
     () =>
@@ -181,7 +196,7 @@ export default function SocialPostsCalendar({
         {(canEdit || canDelete) && <p className="mb-3 text-xs text-muted">Click a post to edit. Ctrl-click or Cmd-click to select multiple posts.</p>}
         {selectedPosts.length > 0 && <CalendarSelectionActions
           posts={selectedPosts} canEdit={canEdit} canPublish={canPublish} canDelete={canDelete}
-          onOpen={onEditDelivery} onClear={clearSelection} onBusyChange={setSelectionBusy}
+          onOpen={openPost} onClear={clearSelection} onBusyChange={setSelectionBusy}
           onRefreshed={(posts) => {
             setReload(value => value + 1);
             if (onCopied) onCopied(posts);
@@ -206,7 +221,7 @@ export default function SocialPostsCalendar({
             if (info.jsEvent.ctrlKey || info.jsEvent.metaKey) {
               info.jsEvent.preventDefault();
               toggleSelection(delivery.id);
-            } else onEditDelivery(delivery);
+            } else void openPost(delivery);
           }}
           eventContent={(info) => {
           const key = info.event.extendedProps.platform as keyof typeof PLATFORM;
@@ -225,7 +240,7 @@ export default function SocialPostsCalendar({
                   if (event.ctrlKey || event.metaKey) toggleSelection(info.event.id);
                   else {
                     const post = loadedPosts.find((item) => item.id === info.event.id);
-                    if (post) onEditDelivery(post);
+                    if (post) void openPost(post);
                   }
                 }}
                 className={`relative w-full overflow-visible rounded-md py-1 pl-2 pr-5 text-[11px] font-semibold ${selected ? "ring-2 ring-ink ring-inset" : highlightCampaignId === info.event.extendedProps.campaignId ? "ring-2 ring-teal ring-offset-1" : ""}`}

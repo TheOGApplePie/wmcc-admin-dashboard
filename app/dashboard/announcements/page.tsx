@@ -12,7 +12,7 @@ export default async function Announcements({ searchParams }: Readonly<{ searchP
   if (!result?.data || result.serverError) throw new Error("Unable to load announcements. Please try again.");
   const data = result.data;
   return <>
-    <AnnouncementPage currentAnnouncements={data.live} scheduledAnnouncements={data.scheduled} expiredAnnouncements={data.expired} reviewAnnouncements={data.review}
+    <AnnouncementPage refreshToken={data.refreshToken} currentAnnouncements={data.live} scheduledAnnouncements={data.scheduled} expiredAnnouncements={data.expired} reviewAnnouncements={data.review}
       initialTab={params.reviewPage ? "review" : params.expiredPage ? "expired" : params.scheduledPage ? "scheduled" : "live"} />
     <nav aria-label="Announcement history pages" className="flex flex-wrap justify-center gap-6 p-4 text-sm">
       <span>Review: {data.reviewTotal}</span>

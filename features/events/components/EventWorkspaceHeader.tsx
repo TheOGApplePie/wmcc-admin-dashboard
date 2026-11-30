@@ -38,7 +38,7 @@ export function EventWorkspaceHeader({ event, campaign }: Readonly<{ event: Base
     {error && <p role="alert" className="text-sm text-coral">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-line">
       <nav aria-label="Event workspace" className="flex gap-6">
-        {[[base, "Overview"], [`${base}/registrants`, "Registrants"]].map(([href, label]) => <GuardedLink key={href} href={href} aria-current={pathname === href ? "page" : undefined}
+        {[[base, "Overview"], [`${base}/registrants`, "Registrants"]].map(([href, label]) => <GuardedLink key={href} href={href} prefetch={href === base ? undefined : false} aria-current={pathname === href ? "page" : undefined}
           className={`border-b-2 pb-4 pt-2 text-sm transition-colors sm:text-base ${pathname === href ? "border-teal font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}>{label}</GuardedLink>)}
       </nav>
       {canSocial && <GuardedLink href={campaign ? `/dashboard/posts/${campaign.id}` : "/dashboard/posts"}

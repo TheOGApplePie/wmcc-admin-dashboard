@@ -31,28 +31,53 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<Notification[] | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const unreadVersion = useRef(0);
 
   useEffect(() => {
-    const poll = () => {
-      fetchUnreadCount({}).then((res) => {
-        if (res?.data) setUnread(res.data.count);
-      });
+    let disposed = false;
+    let pending = false;
+    const poll = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      const version = unreadVersion.current;
+      try {
+        const result = await fetchUnreadCount({});
+        if (!disposed && version === unreadVersion.current && result?.data && !result.data.error) {
+          setUnread(result.data.count);
+        }
+      } catch {
+        // The next scheduled poll can refresh the badge after a transport failure.
+      } finally {
+        pending = false;
+      }
     };
     poll();
     const id = setInterval(poll, 60_000);
-    return () => clearInterval(id);
+    return () => {
+      disposed = true;
+      clearInterval(id);
+    };
   }, []);
 
   useEffect(() => {
     if (!open || preview !== null) return;
+    let disposed = false;
+    const version = unreadVersion.current;
     fetchNotifications({ pageSize: 5 }).then((res) => {
+      if (disposed) return;
       if (res?.data) {
         setPreview(res.data.notifications);
-        setUnread(res.data.unreadCount);
+        if (version === unreadVersion.current && !res.data.error) {
+          unreadVersion.current += 1;
+          setUnread(res.data.unreadCount);
+        }
       } else {
         setPreview([]);
       }
+    }).catch(() => {
+      if (!disposed) setPreview([]);
     });
+    return () => { disposed = true; };
   }, [open, preview]);
 
   // Close dropdown when clicking outside.
@@ -81,6 +106,7 @@ export default function NotificationBell() {
     if (!n.read_at) {
       const result = await markNotificationRead({ id: n.id });
       if (!result?.data || result.data.error || result.serverError) return;
+      unreadVersion.current += 1;
       setPreview((prev) =>
         (prev ?? []).map((p) =>
           p.id === n.id ? { ...p, read_at: new Date().toISOString() } : p,
@@ -93,6 +119,7 @@ export default function NotificationBell() {
   const handleMarkAllRead = async () => {
     const result = await markAllNotificationsRead({});
     if (!result?.data || result.data.error || result.serverError) return;
+    unreadVersion.current += 1;
     setPreview((prev) =>
       (prev ?? []).map((p) => ({ ...p, read_at: new Date().toISOString() })),
     );

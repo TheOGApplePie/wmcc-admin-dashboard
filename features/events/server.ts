@@ -63,6 +63,7 @@ export async function readCalendarSchedules(
     if (error) throw new Error(error.message);
     if (!data?.length) return rows;
     rows.push(...(data as CalendarSchedule[]).map(normalizeSchedule));
+    if (data.length < DATABASE_PAGE_SIZE) return rows;
   }
 }
 /** RRULE dates used transiently by reminders and the dashboard summary. */
@@ -123,38 +124,23 @@ export async function readScheduleExceptions(
     if (error) throw new Error(error.message);
     if (!data?.length) return rows;
     rows.push(...data);
+    if (data.length < DATABASE_PAGE_SIZE) return rows;
   }
 }
-export async function readEventDetail(supabase: SupabaseClient, id: number) {
-  const [event, schedules, campaign] = await Promise.all([
+export async function readEventHeader(supabase: SupabaseClient, id: number) {
+  const [event, campaign] = await Promise.all([
     supabase.from("events").select(EVENT_FIELDS).eq("id", id).maybeSingle(),
-    supabase
-      .from("event_schedules")
-      .select(SCHEDULE_FIELDS)
-      .eq("event_id", id)
-      .order("start_at")
-      .returns<Schedule[]>(),
-    supabase
-      .from("social_campaigns")
-      .select("id,name,status")
-      .eq("event_id", id)
-      .maybeSingle(),
+    supabase.from("social_campaigns").select("id,name,status").eq("event_id", id).maybeSingle(),
   ]);
-  if (event.error || schedules.error || campaign.error)
-    throw new Error(
-      event.error?.message ??
-        schedules.error?.message ??
-        campaign.error?.message,
-    );
-  return {
-    event: event.data as BaseEvent | null,
-    schedules: ((schedules.data ?? []) as Schedule[]).map(normalizeSchedule),
-    campaign: campaign.data as {
-      id: string;
-      name: string;
-      status: string;
-    } | null,
-  };
+  if (event.error || campaign.error) throw new Error(event.error?.message ?? campaign.error?.message);
+  return { event: event.data as BaseEvent | null, campaign: campaign.data };
+}
+
+export async function readEventSchedules(supabase: SupabaseClient, id: number): Promise<Schedule[]> {
+  const { data, error } = await supabase.from("event_schedules").select(SCHEDULE_FIELDS)
+    .eq("event_id", id).order("start_at").returns<Schedule[]>();
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(normalizeSchedule);
 }
 
 export async function readEventSchedule(supabase: SupabaseClient, eventId: number, id: string): Promise<Schedule | null> {

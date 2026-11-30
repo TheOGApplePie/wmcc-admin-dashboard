@@ -2,16 +2,17 @@
 
 import { useState } from "react";
 import toast from "react-hot-toast";
+import type { CalendarPostSummary } from "../calendarPosts";
 import type { SocialCalendarPost } from "@/app/schemas/socialCampaigns";
 import { approveSocialPosts, bulkSocialPostAction, getSocialCalendarPosts } from "@/actions/socialCampaigns";
 import { canApprovePost, canDraftPost, canDeletePost } from "../lib/postApproval";
 
 export default function CalendarSelectionActions({ posts, canEdit, canPublish, canDelete, onOpen, onClear, onRefreshed, onBusyChange }: Readonly<{
-  posts: SocialCalendarPost[];
+  posts: CalendarPostSummary[];
   canEdit: boolean;
   canPublish: boolean;
   canDelete: boolean;
-  onOpen: (post: SocialCalendarPost) => void;
+  onOpen: (post: CalendarPostSummary) => void;
   onClear: () => void;
   onRefreshed: (posts: SocialCalendarPost[]) => void;
   onBusyChange: (busy: boolean) => void;

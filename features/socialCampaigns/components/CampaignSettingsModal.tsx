@@ -1,5 +1,6 @@
 "use client";
 
+import { useCampaignEditorOptions } from "./useCampaignEditorOptions";
 import PlatformDefaultFields from "./PlatformDefaultFields";
 import CopyPostDetailsModal from "./CopyPostDetailsModal";
 import { useRouter } from "next/navigation";
@@ -8,8 +9,6 @@ import toast from "react-hot-toast";
 import { updateSocialCampaign } from "@/actions/socialCampaigns";
 import { UpdateCampaignZod } from "@/app/schemas/socialCampaigns";
 import type {
-  AdminUserOption,
-  CampaignEventOption,
   CampaignStatus,
   SocialCampaign,
   SocialPostChannel,
@@ -27,16 +26,12 @@ const CHANNELS: Array<{ value: SocialPostChannel; label: string }> = [
 
 export default function CampaignSettingsForm({
   campaign,
-  events,
-  adminUsers,
   canEdit,
   canPublish,
   onSaved,
   onPostsCopied,
 }: Readonly<{
   campaign: SocialCampaign;
-  events: CampaignEventOption[];
-  adminUsers: AdminUserOption[];
   canEdit: boolean;
   canPublish: boolean;
   onSaved: (campaign: SocialCampaign) => void;
@@ -48,7 +43,12 @@ export default function CampaignSettingsForm({
   const [defaultsReady, setDefaultsReady] = useState(Object.keys(campaign.platform_defaults ?? {}).length > 0);
   const changeDefaults = useCallback((value: PlatformDefaults) => setForm(current => ({...current,platform_defaults:value})), []);
   const [saving, setSaving] = useState(false);
-  const availableEvents = events;
+  const { options, load } = useCampaignEditorOptions(campaign.id);
+  const availableEvents = options?.events ?? (campaign.events && campaign.event_id ? [{
+    id: campaign.event_id, title: campaign.events.title, publication_status: campaign.events.publication_status,
+    is_recurring: campaign.events.event_schedules.some(schedule => schedule.recurrence_rule_id !== null),
+  }] : []);
+  const adminUsers = options?.adminUsers ?? [];
   const toggleChannel = (channel: SocialPostChannel) =>
     setForm((current) => ({
       ...current,
@@ -131,6 +131,7 @@ export default function CampaignSettingsForm({
         <label className="flex flex-col gap-1 text-sm font-medium text-ink md:col-span-2">
           Linked event
           <select
+            onFocus={() => { if (canEdit) void load(); }}
             value={form.event_id ?? ""}
             onChange={(event) =>
               setForm({
@@ -204,6 +205,7 @@ export default function CampaignSettingsForm({
         <label className="flex flex-col gap-1 text-sm font-medium text-ink">
           Default assignee
           <select
+            onFocus={() => { if (canEdit) void load(); }}
             value={form.default_assigned_to ?? ""}
             onChange={(event) =>
               setForm({
@@ -214,6 +216,9 @@ export default function CampaignSettingsForm({
             className="rounded-xl border border-line bg-white px-3 py-2 font-normal"
           >
             <option value="">Unassigned</option>
+            {form.default_assigned_to && !adminUsers.some(user => user.id === form.default_assigned_to) && (
+              <option value={form.default_assigned_to}>Current assignee</option>
+            )}
             {adminUsers.map((user) => (
               <option key={user.id} value={user.id}>
                 {user.email}

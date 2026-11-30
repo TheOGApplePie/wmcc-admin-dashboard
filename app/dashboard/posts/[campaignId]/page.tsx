@@ -1,17 +1,16 @@
 import styles from "@/features/socialCampaigns/components/CampaignLayout.module.css";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  getCampaignEventOptions,
-  getSocialAdminUsers,
-  getSocialCalendarPosts,
-  getSocialCampaign,
-} from "@/actions/socialCampaigns";
+import { readCalendarPosts } from "@/features/socialCampaigns/calendarPosts";
+import { SocialPostQuery } from "@/features/socialCampaigns/lib/query";
+import { readCampaign } from "@/features/socialCampaigns/readCampaigns";
+import { createClient } from "@/utils/supabase/server";
+import { requireViewerPermission } from "@/features/access/server";
+import { z } from "zod";
 import { PageShell } from "@/app/components/ui/PageShell";
 import CampaignLifecycleControls from "@/features/socialCampaigns/components/CampaignLifecycleControls";
 import CampaignPageActions from "@/features/socialCampaigns/components/CampaignPageActions";
 import CampaignReviewPanel from "@/features/socialCampaigns/components/CampaignReviewPanel";
-import { requirePermission } from "@/utils/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -19,26 +18,13 @@ export default async function CampaignPage({
   params,
 }: Readonly<{ params: Promise<{ campaignId: string }> }>) {
   const { campaignId } = await params;
-  const { supabase } = await requirePermission("social", "view");
-  const [
-    { data: result },
-    { data: deliveriesResult },
-    { data: eventsResult },
-    { data: usersResult },
-    editPerm,
-    publishPerm,
-    deletePerm,
-  ] = await Promise.all([
-    getSocialCampaign({ id: campaignId }),
-    getSocialCalendarPosts({ campaignId }),
-    getCampaignEventOptions({ campaignId }),
-    getSocialAdminUsers(),
-    supabase.rpc("has_perm", { p_module: "social", p_action: "edit" }),
-    supabase.rpc("has_perm", { p_module: "social", p_action: "publish" }),
-    supabase.rpc("has_perm", { p_module: "social", p_action: "delete" }),
+  const { permissions } = await requireViewerPermission("social", "view");
+  if (!z.uuid().safeParse(campaignId).success) notFound();
+  const supabase = await createClient();
+  const [campaign, deliveries] = await Promise.all([
+    readCampaign(supabase, campaignId).catch(() => notFound()),
+    readCalendarPosts(supabase, SocialPostQuery.parse({ campaignId })).catch(() => null),
   ]);
-  if (result?.error || !result?.data) notFound();
-  const campaign = result.data;
 
   return (
     <PageShell
@@ -65,22 +51,20 @@ export default async function CampaignPage({
                 !campaign.event_id ||
                 campaign.events?.publication_status === "published"
               }
-              canPublish={Boolean(publishPerm.data)}
-              canDelete={Boolean(deletePerm.data)}
+              canPublish={Boolean(permissions["social.publish"])}
+              canDelete={Boolean(permissions["social.delete"])}
             />
           </div>
 
-          {campaign.needs_review && <CampaignReviewPanel campaign={campaign} canReview={Boolean(publishPerm.data)} />}
+          {campaign.needs_review && <CampaignReviewPanel campaign={campaign} canReview={Boolean(permissions["social.publish"])} />}
 
           <CampaignPageActions
             key={`${campaign.id}:${campaign.version}:${campaign.status}`}
             initialCampaign={campaign}
-            initialDeliveries={deliveriesResult?.data ?? []}
-            events={eventsResult?.data ?? []}
-            adminUsers={usersResult?.data ?? []}
-            canEdit={Boolean(editPerm.data)}
-            canPublish={Boolean(publishPerm.data)}
-            canDelete={Boolean(deletePerm.data)}
+            initialDeliveries={deliveries?.posts ?? []}
+            canEdit={Boolean(permissions["social.edit"])}
+            canPublish={Boolean(permissions["social.publish"])}
+            canDelete={Boolean(permissions["social.delete"])}
           />
         </div>
       </div>
