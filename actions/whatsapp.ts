@@ -130,6 +130,9 @@ export const whatsappSession = client
       }
       return ok({
         status,
+        connectionStatus: ["connected", "linked", "unlinked"].includes(payload.connectionStatus)
+          ? payload.connectionStatus as "connected" | "linked" | "unlinked"
+          : null,
         qr,
         reason: typeof payload.reason === "string" ? payload.reason : null,
       });

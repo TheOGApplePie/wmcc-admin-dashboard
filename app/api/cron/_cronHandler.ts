@@ -74,15 +74,17 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
       }
     }
     const { data, error } = await supabase.rpc("claim_social_posts", {
-      p_limit: 20,
+      // The database claims at most one due post per channel.
+      p_limit: 5,
     });
     if (error) {
       log.error("claim_failed", { error: error.message });
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    const results = [];
-    for (const delivery of (data ?? []) as ClaimedDelivery[]) {
+    const results: Array<{ id: string; platform?: ClaimedDelivery["platform"]; ok: boolean; pending?: boolean; retrying?: boolean; error?: string }> = [];
+    await Promise.all(((data ?? []) as ClaimedDelivery[]).map(async (delivery) => {
+      try {
       const context = {
         deliveryId: delivery.delivery_id,
         platform: delivery.platform,
@@ -100,7 +102,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
           await notifyTerminalFailure(delivery, "The provider outcome is unknown. Confirm it before retrying.");
           results.push({ id: delivery.delivery_id, ok: false, error: "Provider outcome requires reconciliation." });
         }
-        continue;
+        return;
       }
       if (result.pending) {
         const { error: pendingError } = await supabase.rpc(
@@ -124,7 +126,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
           pending: !pendingError,
           error: pendingError?.message,
         });
-        continue;
+        return;
       }
       const { error: completionError } = await supabase.rpc(
         "complete_social_delivery_attempt",
@@ -147,7 +149,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
           ok: false,
           error: completionError.message,
         });
-        continue;
+        return;
       }
       const terminalFailure =
         !result.success && (!result.retryable || delivery.attempt_number >= 3);
@@ -164,7 +166,12 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
         ok: result.success,
         retrying: !result.success && !terminalFailure,
       });
-    }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log.error("delivery_worker_failed", { deliveryId: delivery.delivery_id, error: message });
+        results.push({ id: delivery.delivery_id, ok: false, error: message });
+      }
+    }));
     const summary = {
       recovered: recovered?.length ?? 0,
       claimed: results.length,

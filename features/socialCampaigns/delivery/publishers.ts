@@ -218,27 +218,34 @@ async function publishWhatsApp(delivery: ClaimedDelivery
     const response = await fetch(new URL("/api/whatsapp/publish", baseUrl), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": delivery.idempotency_key,
+        Authorization: `Bearer ${token}`, "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(70_000),
       body: JSON.stringify({
         userId: delivery.publisher_user_id,
         message: delivery.caption,
         ...( delivery.media_items[0]?.url
           ? { mediaUrl: delivery.media_items[0].url }
-          : {}), deliveryId: delivery.delivery_id,
+          : {}),
       }),
     });
     const payload = await jsonResponse(response);
-    if (!response.ok)
+    if (response.status !== 200 || payload.success !== true) {
+      const message = typeof payload.message === "string"
+        ? payload.message
+        : typeof payload.raw === "string" && payload.raw
+          ? payload.raw
+          : `WhatsApp service returned HTTP ${response.status}.`;
+      const unconfirmed = message.toLowerCase().includes("submission unconfirmed");
+      const hasRetryDecision = payload.success !== true && typeof payload.retryable === "boolean";
       return {
-        success: false, retryable: response.status === 429 || response.status >= 500, uncertain: response.status >= 500,
-        error:
-          payload.message ??
-          `WhatsApp service returned HTTP ${response.status}.`,
+        success: false,
+        retryable: hasRetryDecision && payload.retryable && !unconfirmed,
+        uncertain: unconfirmed || !hasRetryDecision,
+        error: message,
       };
+    }
     if (
-      payload.success !== true ||
       payload.message?.status !== "acknowledged" ||
       typeof payload.message?.id !== "string" ||
       !payload.message.id
@@ -252,7 +259,7 @@ async function publishWhatsApp(delivery: ClaimedDelivery
     }
     return { success: true, providerId: payload.message.id };
   } catch (error) {
-    return { success: false, retryable: true, uncertain: true, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, retryable: false, uncertain: true, error: error instanceof Error ? error.message : String(error) };
   }
 }
 

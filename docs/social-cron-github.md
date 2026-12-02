@@ -1,5 +1,9 @@
 # Social cron jobs on GitHub Actions
 
+> Historical configuration: production cron jobs run on Lightsail. The workflows
+> described below are not the active scheduler; do not enable them without
+> verifying and coordinating the deployed Lightsail jobs.
+
 GitHub schedules authenticated GET requests to the existing production CMS routes.
 Vercel still hosts the application; publishing logic and provider credentials stay
 on the CMS and WhatsApp service. The Actions runner needs no Supabase or provider
