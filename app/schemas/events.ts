@@ -21,7 +21,7 @@ export interface Event {
   end_date: Date | string;
   action: EditEventAction | DeleteEventAction;
   gallery_url: string | null;
-  navigation_slug: string;
+  navigation_slug: string | null;
   is_recurring: boolean;
   recurrence_rule_id?: number;
   recurrence_rule?: {

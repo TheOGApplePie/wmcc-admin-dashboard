@@ -13,11 +13,13 @@ export function PosterFields({
   alt,
   inherited,
   onChange,
+  onValueChange,
 }: Readonly<{
   url: string | null;
   alt: string;
   inherited?: BaseEvent;
   onChange: () => void;
+  onValueChange?: (url: string | null, alt: string) => void;
 }>) {
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [posterUrl, setUrl] = useState(url ?? "");
@@ -35,6 +37,7 @@ export function PosterFields({
             value={override ? "override" : "inherit"}
             onChange={(e) => {
               setOverride(e.target.value === "override");
+              onValueChange?.(e.target.value === "override" ? posterUrl || null : null, e.target.value === "override" ? posterAlt : "");
               onChange();
             }}
           >
@@ -58,7 +61,7 @@ export function PosterFields({
               value={posterAlt}
               required={Boolean(posterUrl)}
               maxLength={EVENT_FIELD_LIMITS.shortTextMax}
-              onChange={(e) => { setAlt(e.target.value); onChange(); }}
+              onChange={(e) => { setAlt(e.target.value); onValueChange?.(posterUrl || null, e.target.value); onChange(); }}
             />
           </Field>
           {posterUrl && (
@@ -68,6 +71,7 @@ export function PosterFields({
               onClick={() => {
                 setUrl("");
                 setAlt("");
+                onValueChange?.(null, "");
                 onChange();
               }}
             >
@@ -99,6 +103,7 @@ export function PosterFields({
           selectedUrls={posterUrl ? [posterUrl] : []}
           onChange={(urls) => {
             setUrl(urls[0] ?? "");
+            onValueChange?.(urls[0] ?? null, posterAlt);
             onChange();
           }}
           onClose={() => setMediaPickerOpen(false)}
