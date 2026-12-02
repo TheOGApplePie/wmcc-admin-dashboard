@@ -47,20 +47,20 @@ CMS saving its response are handled manually rather than adding more infrastruct
 
 ### Delivery and processing follow-up
 
-GitHub Actions calls `/api/cron/delivery` every five minutes (:02, :07, …, :57).
+The Lightsail scheduler calls `/api/cron/delivery`; verify its deployed cadence and timeout.
 One worker starts due posts across platforms, handles existing retries, and checks
 Instagram containers that are ready for another poll. There are no separate slot
 or Instagram-processing cron endpoints. Calendar slot times remain unchanged;
 only posts due at the time of claiming are eligible. Pending container checks do not consume failure attempts.
 
 The worker uses `CRON_SECRET`, respects `SOCIAL_DELIVERY_ENABLED`, and shares cron
-logging. Follow the [GitHub setup and cutover](social-cron-github.md). Vercel's cron
-list is empty. GitHub timing is best effort, and private-repository runner minutes
-must be budgeted. Generation and daily token health remain separate jobs.
+logging. Generation and token health remain separate jobs. The repository's
+GitHub Actions workflows are not the active scheduler; do not enable a competing
+scheduler without verifying the deployment.
 
 ### Token health and renewal
 
-A daily `/api/cron/instagram-health` job is configured at 11:00 UTC. It runs even
+The `/api/cron/instagram-health` job runs even
 when delivery is disabled, verifies account access and publishing quota, and
 refreshes eligible Instagram Login tokens weekly. Renewed tokens and their expiry
 are saved encrypted in the service-only `instagram_credentials` table. Publishing

@@ -25,7 +25,9 @@ user's Supabase access token as Authorization: Bearer; never use the cron token 
 
 POST returns raw QR text, either as a text/plain body, a JSON string, or a JSON
 qr field. The adapter renders it locally as a QR image. GET polling expects JSON
-with status and an optional qr (or qrCode) for QR updates. Failed responses use
+with status and an optional qr (or qrCode) for QR updates. GET also returns
+`connectionStatus` (`connected`, `linked` when offline, or `unlinked`); the
+CMS session action passes it through separately from the pairing status. Failed responses use
 status=failed and reason=account_claimed|user_has_other_account|claim_unavailable.
 Connected must mean the sender successfully claimed ownership. Adapt these fields
 to the real sender response if different. HTTP errors must be JSON; message is
@@ -46,13 +48,13 @@ The cron claims this publisher ID and calls
 `POST ${WHATSAPP_SERVICE_URL}/api/whatsapp/publish` with:
 
 ```json
-{"userId":"publisher UUID","message":"Caption","mediaUrl":"optional approved poster URL","deliveryId":"post UUID"}
+{"userId":"publisher UUID","message":"Caption","mediaUrl":"optional approved poster URL"}
 ```
 
 Authentication is `Authorization: Bearer <WHATSAPP_API_TOKEN>`. Configure the same
 random server-only token in both services. Pairing continues to use the user's
-Supabase token. `CRON_SECRET` is a separate credential used by GitHub Actions to call
-the CMS cron routes. Follow [the scheduler cutover guide](social-cron-github.md). Never send either server token to the browser.
+Supabase token. `CRON_SECRET` is a separate credential used by the Lightsail
+scheduler to call the CMS cron routes. Never send either server token to the browser.
 
 The sender requires `PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to call
 `get_whatsapp_publisher(p_user_id)`. This service-only RPC checks the user's current
@@ -65,9 +67,24 @@ alone is insufficient. Acknowledgement confirms submission, not recipient delive
 The sender currently accepts approved image-poster URLs only; CMS support for other
 WhatsApp media does not imply sender support.
 
-Existing CMS retries remain in place. No new retries or deduplication are added.
-The CMS still sends `Idempotency-Key`, but the sender does not deduplicate it yet:
-a timeout after submission can therefore result in a duplicate on a later retry.
+The CMS honors an explicit `retryable: true` response with its existing backoff.
+Explicit non-retryable errors stop retries. An error containing `submission
+unconfirmed`, a missing retry decision, a malformed success, or a lost response
+is held for reconciliation; it is never automatically resent. The admin checks
+WhatsApp and uses the existing reconciliation flow before scheduling another
+submission. The original send may still complete after the service timeout.
+The service does not deduplicate manual resends.
+
+The CMS allows 70 seconds for each publish request. Confirm the WhatsApp service
+proxy allows the 60-second service deadline plus network overhead, and verify the
+Lightsail caller and any CMS proxy allow the delivery route sufficient time to
+finish. Their deployed timeout settings and cron cadence have not been inspected.
+Apply migration `056_social_channel_claims.sql` before deploying the worker. The
+delivery route requests a 180-second runtime and processes up to five channel
+types concurrently. The database allows only one processing post per channel,
+including across overlapping cron runs. Another due post for the same channel
+waits for a later run. Confirm the hosting plan supports the requested runtime
+before enabling delivery.
 
 ## Deployment
 
