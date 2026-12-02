@@ -19,6 +19,9 @@ import { ok, fail } from "@/utils/actionResponse";
 import { scheduleDateIndex, validateSchedule } from "@/features/events/domain";
 import { calendarInputs } from "@/features/events/lib/calendarInputs";
 import { normalizeAuthoringSchedule } from "@/features/events/authoring";
+import { createServiceClient } from "@/utils/supabase/serviceRole";
+import { scheduleFields } from "@/features/events/schemas";
+import { readEventSchedules } from "@/features/events/server";
 const client = createSafeActionClient();
 function message(error: unknown) {
   if (error instanceof z.ZodError) return error.issues.map((issue) => issue.message).join("\n");
@@ -28,21 +31,23 @@ export const saveEventAuthoring = client
   .inputSchema(saveEventAuthoringSchema)
   .action(async ({ parsedInput: input }) => {
     try {
-      const { supabase } = await requirePermission("events", "edit");
+      const { user } = await requirePermission("events", "edit");
       let schedules: ReturnType<typeof normalizeAuthoringSchedule>[] = [];
+      let fields: object = { ...input.fields, navigation_slug: null, poster_url: null, poster_alt: "", cognito_form_id: null, call_to_action_link: null, call_to_action_caption: null, gallery_url: null };
       if (input.publish) {
         await requirePermission("events", "publish");
-        publicationEventFields.parse(input.fields);
+        fields = publicationEventFields.parse(input.fields);
         if (!input.schedules.length) throw new Error("Add a schedule before publishing.");
         schedules = input.schedules.map((schedule, index) => {
           try { return normalizeAuthoringSchedule(schedule); }
           catch (error) { throw new Error(`Schedule ${index + 1}: ${message(error)}`); }
         });
       }
-      const { data, error } = await supabase.rpc("save_event_authoring", {
+      const { data, error } = await createServiceClient().rpc("event_server_mutation", {
+        p_actor: user.id, p_email: user.email ?? null, p_operation: "save_authoring",
         p_request_id: input.request_id,
         p_payload: { event_id: input.event_id, version: input.version, publish: input.publish,
-          fields: input.fields, schedules, draft_schedules: input.schedules },
+          fields, draft_fields: input.fields, schedules, draft_schedules: input.schedules },
       });
       if (error) throw new Error(error.message);
       const result = data as { id: number; version: number };
@@ -62,8 +67,9 @@ async function mutate(
   requestId: string,
   permission = "edit",
 ) {
-  const { supabase } = await requirePermission("events", permission);
-  const { data, error } = await supabase.rpc("mutate_event", {
+  const { user } = await requirePermission("events", permission);
+  const { data, error } = await createServiceClient().rpc("event_server_mutation", {
+    p_actor: user.id, p_email: user.email ?? null,
     p_operation: operation,
     p_payload: payload,
     p_request_id: requestId,
@@ -125,6 +131,9 @@ export const changeEventStatus = client
         const { event } = await readEventHeader(supabase, parsedInput.event_id);
         if (!event) throw new Error("Event no longer exists.");
         publicationEventFields.parse(event);
+        const schedules = await readEventSchedules(supabase, parsedInput.event_id, true);
+        if (!schedules.length) throw new Error("Add a schedule before publishing.");
+        for (const schedule of schedules) validateSchedule(scheduleFields.parse(schedule));
       }
       return ok(
         await mutate("status", parsedInput, parsedInput.request_id, "publish"),

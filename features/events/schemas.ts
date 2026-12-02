@@ -72,15 +72,18 @@ export const baseFields = z
         message: "Provide the link and its caption together.",
       });
   });
-// Drafts may omit publication fields, but supplied values retain their integrity
-// checks, including the poster and optional action refinements above.
-export const draftEventFields = baseFields.safeExtend({
-  title: z.string().trim().max(EVENT_FIELD_LIMITS.titleMax),
-  description: z.string().trim().max(EVENT_FIELD_LIMITS.descriptionMax),
-  location: z.string().trim().max(EVENT_FIELD_LIMITS.shortTextMax),
-  navigation_slug: z.string().trim().max(EVENT_FIELD_LIMITS.shortTextMax)
-    .refine((slug) => !slug || /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug),
-      "Use lowercase letters, numbers and single dashes."),
+// Authoring snapshots retain unfinished values; publication uses baseFields.
+export const draftEventFields = z.object({
+  title: z.string().max(EVENT_FIELD_LIMITS.titleMax),
+  description: z.string().max(EVENT_FIELD_LIMITS.descriptionMax),
+  location: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  navigation_slug: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  poster_url: z.string().max(2048).nullable(),
+  poster_alt: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  cognito_form_id: z.string().max(100).nullable(),
+  call_to_action_link: z.string().max(2048).nullable(),
+  call_to_action_caption: z.string().max(EVENT_FIELD_LIMITS.ctaCaptionMax).nullable(),
+  gallery_url: z.string().max(2048).nullable(),
 });
 export const publicationEventFields = baseFields.superRefine((data, ctx) => {
   if (!data.poster_url) ctx.addIssue({ code: "custom", path: ["poster_url"], message: "Choose a poster." });
@@ -97,10 +100,7 @@ export const scheduleAuthoringFields = z.object({
   positions: z.array(z.union([z.literal(-2), z.literal(-1), z.literal(1), z.literal(2), z.literal(3), z.literal(4)])).max(6),
   termination: z.enum(["count", "until"]), count: z.string().max(5), until: z.string().max(16),
   location: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
-  poster_url: poster.nullable(), poster_alt: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
-}).superRefine((data, ctx) => {
-  if (data.poster_url && !data.poster_alt.trim())
-    ctx.addIssue({ code: "custom", path: ["poster_alt"], message: "Describe the override poster." });
+  poster_url: z.string().max(2048).nullable(), poster_alt: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
 });
 export const ruleSchema = z.object({
   frequency: z.enum(["daily", "weekly", "monthly"]),

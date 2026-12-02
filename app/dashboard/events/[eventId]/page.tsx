@@ -8,7 +8,7 @@ export default async function EventPage({ params }: Readonly<{ params: Promise<{
   const detail = await readEventWorkspace((await params).eventId);
   const supabase = await createClient();
   const authoring = detail.event.publication_status === "draft" ? await readEventAuthoring(supabase, detail.event.id) : null;
-  if (authoring) return <EventAuthoring event={detail.event} initialSchedules={authoring} />;
+  if (authoring) return <EventAuthoring event={detail.event} initialSchedules={authoring.schedules} draftFields={authoring.fields} />;
   const [schedules, exceptions] = await Promise.all([
     readEventSchedules(supabase, detail.event.id),
     readScheduleExceptions(supabase, detail.event.id),

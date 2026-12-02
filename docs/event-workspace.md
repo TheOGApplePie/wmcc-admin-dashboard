@@ -1,5 +1,29 @@
 # Event management workspace
 
+## Event authoring deployment
+
+Migrations 057 and 058 may already be installed. Do not edit or reapply them.
+Deploy in stages: apply **059 only**, deploy the dashboard that calls
+`event_server_mutation`, and verify creation, editing, publishing and schedule
+changes. Confirm that no other application calls `mutate_event` or
+`save_event_authoring` as an authenticated user, then apply **060**. Do not
+automatically apply both migrations before deploying the dashboard: 060 disables
+RPCs used by the previous dashboard. The server requires
+`SUPABASE_SERVICE_ROLE_KEY` and `NEXT_PUBLIC_SUPABASE_URL`.
+
+The server verifies the signed-in user and permissions; the service-only bridge
+checks the actor's current database permissions and invokes the existing audited
+mutation functions with that actor's identity. Origin and recurrence validation
+remain bypassable through the authenticated RPCs until 060 is applied. Rolling
+back the dashboard after 060 requires a reviewed forward migration to restore
+the previous RPC grants.
+
+Draft event and schedule inputs are retained in the bounded authoring snapshot.
+The event row contains safe partial values during authoring; its slug, poster and
+optional actions are saved from validated inputs on publication. Publishing
+persists schedules and recurrence rules in the existing tables and removes the
+snapshot. Existing snapshots without event fields load from the event row.
+
 ## Routes and ownership
 
 `/dashboard/events/[eventId]` is Overview; `/registrants` remains the registrants

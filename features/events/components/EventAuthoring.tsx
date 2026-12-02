@@ -23,19 +23,19 @@ function initialFields(event?: BaseEvent): Fields {
     cognito_form_id: event?.cognito_form_id ?? null, call_to_action_link: event?.call_to_action_link ?? null,
     call_to_action_caption: event?.call_to_action_caption ?? null, gallery_url: event?.gallery_url ?? null };
 }
-export function EventAuthoring({ event, initialSchedules = [] }: Readonly<{ event?: BaseEvent; initialSchedules?: AuthoringScheduleValue[] }>) {
+export function EventAuthoring({ event, initialSchedules = [], draftFields }: Readonly<{ event?: BaseEvent; initialSchedules?: AuthoringScheduleValue[]; draftFields?: Fields | null }>) {
   const router = useRouter();
   const canEdit = useCan("events.edit");
   const canPublish = useCan("events.publish");
   const guard = useNavigationGuard();
   const register = guard?.register;
   const requestId = useRequestId();
-  const [fields, setFields] = useState(() => initialFields(event));
-  const [slugEdited, setSlugEdited] = useState(() => Boolean(event && event.navigation_slug !== eventSlug(event.title) && (event.navigation_slug || event.title)));
+  const [fields, setFields] = useState(() => draftFields ?? initialFields(event));
+  const [slugEdited, setSlugEdited] = useState(() => { const initial = draftFields ?? initialFields(event); return Boolean(initial.navigation_slug && initial.navigation_slug !== eventSlug(initial.title)); });
   const [savedEvent, setSavedEvent] = useState(() => event ? {id:event.id, version:event.version} : null);
   const [schedules, setSchedules] = useState(initialSchedules);
   const [active, setActive] = useState<number | null>(initialSchedules.length ? 0 : null);
-  const [mode, setMode] = useState<"form" | "link">(event?.call_to_action_link ? "link" : "form");
+  const [mode, setMode] = useState<"form" | "link">((draftFields?.call_to_action_link || draftFields?.call_to_action_caption || event?.call_to_action_link) ? "link" : "form");
   const [busy, setBusy] = useState(false);
   const [posterReset, setPosterReset] = useState(0);
   const [refreshing, startRefresh] = useTransition();
