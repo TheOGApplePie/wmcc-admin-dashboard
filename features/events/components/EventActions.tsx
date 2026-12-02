@@ -23,6 +23,7 @@ export function EventActions({
   const router = useRouter();
   const guard = useNavigationGuard();
   const canPublish = useCan("events.publish");
+  const canEdit = useCan("events.edit");
   const canDelete = useCan("events.delete");
   const versioned = { event_id: event.id, version: event.version };
   function status(next: BaseEvent["publication_status"]) {
@@ -57,7 +58,7 @@ export function EventActions({
   }
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2">
-      {canPublish && event.publication_status !== "published" && (
+      {canPublish && canEdit && event.publication_status !== "published" && (
         <button
           type="button"
           className={buttonClass}

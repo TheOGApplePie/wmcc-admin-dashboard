@@ -1,5 +1,5 @@
 "use client";
-import { EVENT_FIELD_LIMITS } from "@/features/events/constants";
+import { DEFAULT_EVENT_LOCATION, EVENT_FIELD_LIMITS } from "@/features/events/constants";
 
 import { useRequestId } from "../hooks/useRequestId";
 
@@ -129,7 +129,7 @@ export function BaseEventForm({
             <input
               className={inputClass}
               name="location"
-              defaultValue={event?.location}
+              defaultValue={event?.location ?? DEFAULT_EVENT_LOCATION}
               required
               maxLength={EVENT_FIELD_LIMITS.shortTextMax}
             />
@@ -138,7 +138,7 @@ export function BaseEventForm({
             <input
               className={inputClass}
               name="navigation_slug"
-              defaultValue={event?.navigation_slug}
+              defaultValue={event?.navigation_slug ?? ""}
               required
               pattern="[a-z0-9]+(-[a-z0-9]+)*"
             />

@@ -28,7 +28,7 @@ export function EventWorkspaceHeader({ event, campaign }: Readonly<{ event: Base
     </GuardedLink>
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 space-y-3">
-        <h2 className="break-words text-2xl font-bold tracking-tight text-ink sm:text-3xl">{event.title}</h2>
+        <h2 className="break-words text-2xl font-bold tracking-tight text-ink sm:text-3xl">{event.title || "Untitled event"}</h2>
         <span className={`inline-flex rounded-full px-3 py-1 text-sm font-semibold capitalize ${event.publication_status === "published" ? "bg-teal-soft text-teal-dark" : "bg-ink/5 text-muted"}`}>{event.publication_status}</span>
       </div>
       <EventActions event={event} campaign={campaign} run={run} busy={busy || Boolean(guard?.busy)} />

@@ -10,10 +10,19 @@ import {
   type ScheduleDate,
 } from "./domain";
 import { formatInTimeZone } from "date-fns-tz";
+import { z } from "zod";
+import { scheduleAuthoringFields } from "./schemas";
 
 
 const SCHEDULE_FIELDS = "id,event_id,label,start_at,end_at,time_zone,poster_url,poster_alt,location,version,recurrence_rule_id,recurrence_rule(frequency,interval,by_weekdays,by_month_day,by_set_position,until,count,exdates)";
 const EVENT_FIELDS = "id,title,description,location,poster_url,poster_alt,navigation_slug,cognito_form_id,call_to_action_link,call_to_action_caption,gallery_url,publication_status,version";
+export async function readEventAuthoring(supabase: SupabaseClient, id: number) {
+  const { data, error } = await supabase.from("event_authoring_drafts").select("format_version,schedules").eq("event_id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  if (data.format_version !== 1) throw new Error("This draft was created by an unsupported editor version.");
+  return z.array(scheduleAuthoringFields).max(20).parse(data.schedules);
+}
 export interface ScheduleDateRow
   extends ScheduleDate, Omit<BaseEvent, "id" | "version"> {
   event_id: number;

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireViewerPermission } from "@/features/access/server";
 import { readRegistrants } from "@/features/events/readRegistrants";
 import { readEventWorkspace } from "@/features/events/workspace";
 import { RegistrationAvailability } from "@/features/events/components/RegistrationAvailability";
@@ -19,6 +20,7 @@ export default async function EventRegistrantsPage({ params, searchParams }: Rea
   params: Promise<{ eventId: string }>;
   searchParams: Promise<{ page?: string; columns?: string; submission?: string }>;
 }>) {
+  await requireViewerPermission("events", "view");
   const { event } = await readEventWorkspace((await params).eventId);
   const query = await searchParams;
   const page = validPage(query.page);

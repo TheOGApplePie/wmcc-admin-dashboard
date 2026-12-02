@@ -72,6 +72,36 @@ export const baseFields = z
         message: "Provide the link and its caption together.",
       });
   });
+// Drafts may omit publication fields, but supplied values retain their integrity
+// checks, including the poster and optional action refinements above.
+export const draftEventFields = baseFields.safeExtend({
+  title: z.string().trim().max(EVENT_FIELD_LIMITS.titleMax),
+  description: z.string().trim().max(EVENT_FIELD_LIMITS.descriptionMax),
+  location: z.string().trim().max(EVENT_FIELD_LIMITS.shortTextMax),
+  navigation_slug: z.string().trim().max(EVENT_FIELD_LIMITS.shortTextMax)
+    .refine((slug) => !slug || /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug),
+      "Use lowercase letters, numbers and single dashes."),
+});
+export const publicationEventFields = baseFields.superRefine((data, ctx) => {
+  if (!data.poster_url) ctx.addIssue({ code: "custom", path: ["poster_url"], message: "Choose a poster." });
+});
+// Preserve incomplete inputs as strings; normalized schedule rows use
+// scheduleFields and validateSchedule only after the editor is complete.
+export const scheduleAuthoringFields = z.object({
+  label: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  start: z.string().max(32), end: z.string().max(32),
+  frequency: z.enum(["once", "daily", "weekly", "monthly"]),
+  interval: z.string().max(4), monthly_mode: z.enum(["date", "weekday"]),
+  month_day: z.string().max(4),
+  weekdays: z.array(z.enum(["su", "mo", "tu", "we", "th", "fr", "sa"])).max(7),
+  positions: z.array(z.union([z.literal(-2), z.literal(-1), z.literal(1), z.literal(2), z.literal(3), z.literal(4)])).max(6),
+  termination: z.enum(["count", "until"]), count: z.string().max(5), until: z.string().max(16),
+  location: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  poster_url: poster.nullable(), poster_alt: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+}).superRefine((data, ctx) => {
+  if (data.poster_url && !data.poster_alt.trim())
+    ctx.addIssue({ code: "custom", path: ["poster_alt"], message: "Describe the override poster." });
+});
 export const ruleSchema = z.object({
   frequency: z.enum(["daily", "weekly", "monthly"]),
   interval: z.number().int().min(1).max(MAX_RECURRENCE_INTERVAL).nullable(),
@@ -146,6 +176,14 @@ export const scheduleFields = z
     if (Date.parse(data.end_at) <= Date.parse(data.start_at))
       ctx.addIssue({ code: "custom", path: ["end_at"], message: "End must be after start." });
   });
+export const saveEventAuthoringSchema = z.object({
+  event_id: z.number().int().positive().optional(),
+  version: z.number().int().positive().optional(),
+  request_id: z.uuid(),
+  publish: z.boolean(),
+  fields: draftEventFields,
+  schedules: z.array(scheduleAuthoringFields).max(20),
+});
 export const saveEventSchema = z.object({
   id: z.number().int().positive().optional(),
   version: z.number().int().optional(),

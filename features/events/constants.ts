@@ -14,6 +14,7 @@ export const DEFAULT_RECURRENCE_COUNT = 10;
 export const MAX_RECURRENCE_INTERVAL = 52;
 export const ISO_DATE_LENGTH = 10;
 export const EVENT_DESCRIPTION_PREVIEW_LENGTH = 50;
+export const DEFAULT_EVENT_LOCATION = "20 Innovation Dr Hamilton, ON, L9H 7P3";
 export const EVENT_FIELD_LIMITS = {
   titleMin: 3,
   titleMax: 50,
