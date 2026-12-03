@@ -98,7 +98,7 @@ export const scheduleAuthoringFields = z.object({
   month_day: z.string().max(4),
   weekdays: z.array(z.enum(["su", "mo", "tu", "we", "th", "fr", "sa"])).max(7),
   positions: z.array(z.union([z.literal(-2), z.literal(-1), z.literal(1), z.literal(2), z.literal(3), z.literal(4)])).max(6),
-  termination: z.enum(["count", "until"]), count: z.string().max(5), until: z.string().max(16),
+  termination: z.enum(["count", "until", "never"]), count: z.string().max(5), until: z.string().max(16),
   location: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
   poster_url: z.string().max(2048).nullable(), poster_alt: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
 });
@@ -197,6 +197,8 @@ export const saveScheduleSchema = z.object({
   request_id: z.uuid(),
   fields: scheduleFields,
   split_from: z.iso.date().optional(),
+  reduction_choice: z.enum(["delete", "draft"]).optional(),
+  reduction_expected: z.number().int().nonnegative().optional(),
 });
 export const versionedEventSchema = z.object({
   event_id: z.number().int().positive(),

@@ -7,9 +7,18 @@ export function initializePlatformDefaults(event: EventContent = {}): PlatformDe
     poster: event.poster_url ? { url: event.poster_url, alt_text: event.poster_alt ?? "" } : null,
   }]));
 }
+export function defaultForChannel(defaults: PlatformDefaults, channel: SocialPostChannel) {
+  let platform: "instagram" | "whatsapp" | "tiktok" = "tiktok";
+  if (channel.startsWith("instagram_")) platform = "instagram";
+  else if (channel === "whatsapp") platform = "whatsapp";
+  const specific = defaults[channel];
+  const inherited = defaults[platform];
+  if (specific) return specific;
+  if (!inherited) return undefined;
+  return channel === "instagram_reel" || channel === "tiktok_reel" ? { ...inherited, poster: null } : inherited;
+}
 export function contentForChannel(defaults: PlatformDefaults, channel: SocialPostChannel, fallback: EventContent) {
-  const platform = channel.startsWith("instagram_") ? "instagram" : channel === "whatsapp" ? "whatsapp" : "tiktok";
-  const content = defaults[platform];
+  const content = defaultForChannel(defaults, channel);
   return content ? { caption: content.message, mediaUrl: content.poster?.url ?? null, mediaAlt: content.poster?.alt_text ?? "" }
     : { caption: fallback.description ?? "", mediaUrl: fallback.poster_url ?? null, mediaAlt: fallback.poster_alt ?? "" };
 }

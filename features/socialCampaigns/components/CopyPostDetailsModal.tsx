@@ -3,14 +3,16 @@
 import { postStatusLabel } from "../lib/postApproval";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
-import type { SocialCalendarPost, PlatformDefaults } from "@/app/schemas/socialCampaigns";
+import type { SocialCalendarPost } from "@/app/schemas/socialCampaigns";
 import { copySocialPostDetails, getSocialCalendarPosts } from "@/actions/socialCampaigns";
 import { COPY_FIELDS, selectCopyDetails, type CopyField, type CopyDetailsZod } from "../lib/copyPostDetails";
-import { CHANNEL_LABEL, SLOT_LABEL } from "./SocialPostsCalendar";
+import { CHANNEL_LABEL } from "./SocialPostsCalendar";
+import { formatPostTime } from "../scheduling/slots";
+import { useAccessibleOverlay } from "@/features/navigation/useAccessibleOverlay";
 
 export default function CopyPostDetailsModal({ source, details, platform, canPublish, onClose, onCopied }: Readonly<{
   source: Pick<SocialCalendarPost, "campaign_id" | "post_title" | "channel"> & {id?: string};
-  platform?: keyof PlatformDefaults;
+  platform?: "instagram" | "whatsapp" | "tiktok";
   details: z.infer<typeof CopyDetailsZod>;
   canPublish: boolean;
   onClose: () => void;
@@ -22,6 +24,7 @@ export default function CopyPostDetailsModal({ source, details, platform, canPub
   const [selected, setSelected] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
+  const overlayRef = useAccessibleOverlay(() => { if (!working) onClose(); });
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -57,7 +60,7 @@ export default function CopyPostDetailsModal({ source, details, platform, canPub
   };
   return (
     <div className="fixed inset-0 z-[60] grid place-items-center bg-black/50 p-4">
-      <section role="dialog" aria-modal="true" aria-labelledby="copy-details-title" className="max-h-[85dvh] w-full max-w-2xl overflow-auto rounded-2xl bg-surface p-6 shadow-xl">
+      <section ref={overlayRef} role="dialog" aria-modal="true" aria-labelledby="copy-details-title" tabIndex={-1} className="max-h-[85dvh] w-full max-w-2xl overflow-auto rounded-2xl bg-surface p-6 shadow-xl outline-none">
         <h2 id="copy-details-title" className="text-xl font-semibold text-ink">Copy post details</h2>
         <p className="mt-2 text-sm text-muted">Copy the current editor values from “{source.post_title}”. Only selected fields will replace values on the selected posts. Dates, times, platforms, and titles stay unchanged. Selected posts return to draft and require explicit approval.</p>
         <fieldset disabled={working} className="mt-4">
@@ -87,7 +90,7 @@ export default function CopyPostDetailsModal({ source, details, platform, canPub
               </label>
               {posts.map((post) => <label key={post.id} className="flex items-start gap-3 rounded-xl border border-line p-3 text-sm">
                 <input type="checkbox" className="mt-1" checked={selected.includes(post.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, post.id] : current.filter((id) => id !== post.id))} />
-                <span><span className="block font-semibold text-ink">{post.post_title}</span><span className="text-xs text-muted">{CHANNEL_LABEL[post.channel]} · {post.scheduled_date ?? "Unscheduled"}{post.time_slot ? ` · ${SLOT_LABEL[post.time_slot]}` : ""} · {postStatusLabel(post.status)}</span></span>
+                <span><span className="block font-semibold text-ink">{post.post_title}</span><span className="text-xs text-muted">{CHANNEL_LABEL[post.channel]} · {formatPostTime(post)} · {postStatusLabel(post.status)}</span></span>
               </label>)}
             </>}
           </>}

@@ -1,7 +1,7 @@
 "use client";
 import styles from "@/features/socialCampaigns/components/CampaignLayout.module.css";
 
-import Link from "next/link";
+import { GuardedLink as Link, useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
 import { useRouter } from "next/navigation";
 import { getSocialCalendarPosts } from "@/actions/socialCampaigns";
 import { useEffect, useState } from "react";
@@ -10,15 +10,15 @@ import type {
   SocialCalendarPost,
   SocialCampaignSummary,
 } from "@/app/schemas/socialCampaigns";
-import SocialPostsCalendar, {
-  CHANNEL_LABEL,
-  SLOT_LABEL,
-} from "./SocialPostsCalendar";
+import SocialPostsCalendar, { CHANNEL_LABEL } from "./SocialPostsCalendar";
+import { formatPostTime } from "../scheduling/slots";
 import { useCampaignEditorOptions } from "./useCampaignEditorOptions";
 import { CampaignForm } from "./CampaignForm";
+import CampaignCreationDialog from "./CampaignCreationDialog";
 import ManualPostModal from "./ManualPostModal";
 import PostStatusBadge from "./PostStatusBadge";
 import WhatsAppAccountButton from "./WhatsAppAccountButton";
+
 
 export default function CampaignsClient({
   initialCampaigns, statusFilter, page, total,
@@ -41,6 +41,8 @@ export default function CampaignsClient({
   const [campaignsCollapsed, setCampaignsCollapsed] = useState(false);
   const { options, load } = useCampaignEditorOptions();
   const [creating, setCreating] = useState(false);
+  const guard = useNavigationGuard();
+  const closeCreation = () => { if (guard) guard.request(() => setCreating(false), ["social-campaign-plan", "social-post-editor"]); else setCreating(false); };
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(
     null,
   );
@@ -129,27 +131,33 @@ export default function CampaignsClient({
             </button>
           </div>
         </div>
-        {creating && canEdit && !options && <div role="status">
-          <button type="button" onClick={() => void load()}>Load campaign options</button>
-          <button type="button" onClick={() => setCreating(false)}>Cancel</button>
-        </div>}
-        {creating && canEdit && options && (
+        {creating && canEdit && <CampaignCreationDialog onClose={closeCreation}>
+        {!options ? <div className="p-6" role="status">
+          <h2 id="campaign-creation-title" className="text-lg font-semibold">New campaign</h2>
+          <p className="mt-2 text-sm text-muted">Loading campaign options…</p>
+          <div className="mt-4 flex gap-3"><button type="button" className="underline" onClick={() => void load()}>Retry</button>
+          <button type="button" className="underline" onClick={closeCreation}>Cancel</button></div>
+        </div> : (
           <CampaignForm
             events={options.events}
             adminUsers={options.adminUsers}
+            canPublish={canPublish}
             onCancel={() => setCreating(false)}
             onCreated={(campaign) => {
               setCampaigns((current) => [campaign, ...current]);
-              router.refresh(); setSelectedCampaignId(null);
+              if (statusFilter !== "all" && statusFilter !== "current" && statusFilter !== campaign.status) router.push("?status=all&page=1");
+              else router.refresh();
+              setSelectedCampaignId(null);
               setCreating(false);
             }}
           />
-        )}
+        )}</CampaignCreationDialog>}
         <div className="flex flex-col items-start gap-5 xl:flex-row">
           <SocialPostsCalendar
             deliveries={deliveries} refreshKey={calendarRefresh}
             campaignStatus={statusFilter}
             campaignId={selectedCampaignId}
+            linkedEventId={campaigns.find(campaign => campaign.id === selectedCampaignId)?.event_id ?? null}
             canEdit={canEdit}
             canPublish={canPublish}
             canDelete={canDelete}
@@ -186,7 +194,7 @@ export default function CampaignsClient({
                 <option value="paused">Paused</option>
                 <option value="completed">Completed</option>
                 <option value="archived">Archived</option>
-                <option value="all">All campaigns</option>
+                <option value="all">No status filter</option>
               </select>
             </label>
             {campaigns.length === 0 && (
@@ -209,7 +217,7 @@ export default function CampaignsClient({
                       </p>
                     </div>
                     <span className="rounded-full bg-teal-soft px-2 py-1 text-micro font-semibold uppercase text-teal-dark">
-                      {campaign.status}
+                      {campaign.social_campaign_approval_handoffs?.status === "pending" ? "Awaiting approval" : campaign.social_campaign_approval_handoffs?.status === "revisions_requested" ? "Revisions requested" : campaign.status}
                     </span>
                   </div>
                   <div className="mt-3 flex items-center justify-between">
@@ -283,9 +291,7 @@ export default function CampaignsClient({
                               {delivery.post_title}
                             </span>
                             <span className="block mt-1 text-xs text-muted">
-                              {delivery.scheduled_date && delivery.time_slot
-                                ? `${delivery.scheduled_date} · ${SLOT_LABEL[delivery.time_slot]}`
-                                : "Unscheduled draft"}
+                              {formatPostTime(delivery)}
                             </span>
                           </button>
                         ))}

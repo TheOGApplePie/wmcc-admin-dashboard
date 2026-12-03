@@ -1,6 +1,7 @@
 "use client";
 
 import { useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCan } from "@/store/hooks";
 import { changeEventStatus, removeBaseEvent } from "@/actions/events";
@@ -8,6 +9,7 @@ import type { BaseEvent } from "../domain";
 import { buttonClass } from "../lib/formUtilities";
 import type { Campaign } from "../lib/eventManagement";
 import { useEventMutation } from "../hooks/useEventMutation";
+import { CancellationPostPrompt } from "./CancellationPostPrompt";
 
 export function EventActions({
   event,
@@ -25,6 +27,7 @@ export function EventActions({
   const canPublish = useCan("events.publish");
   const canEdit = useCan("events.edit");
   const canDelete = useCan("events.delete");
+  const [cancellationRequest, setCancellationRequest] = useState<string | null>(null);
   const versioned = { event_id: event.id, version: event.version };
   function status(next: BaseEvent["publication_status"]) {
     if (
@@ -34,12 +37,14 @@ export function EventActions({
       )
     )
       return;
+    const requestId = crypto.randomUUID();
     const perform = () => { void run(() =>
       changeEventStatus({
         ...versioned,
         status: next,
-        request_id: crypto.randomUUID(),
+        request_id: requestId,
       }),
+      () => { if (next === "archived" && campaign) setCancellationRequest(requestId); },
     ); };
     if (guard) guard.request(perform); else perform();
   }
@@ -89,6 +94,7 @@ export function EventActions({
           </div>
         </details>
       )}
+      {campaign && cancellationRequest && <CancellationPostPrompt campaign={campaign} requestId={cancellationRequest} eventTitle={event.title} onClose={() => setCancellationRequest(null)} />}
 
     </div>
   );

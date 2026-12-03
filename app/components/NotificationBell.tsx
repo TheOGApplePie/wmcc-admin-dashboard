@@ -20,6 +20,9 @@ function timeAgo(dateStr: string): string {
 }
 
 function notificationHref(n: Notification): string {
+  if (n.entity_type === "social_campaign" && /^[0-9a-f-]{36}$/i.test(n.entity_id)) {
+    return `/dashboard/posts/${n.entity_id}`;
+  }
   if (n.entity_type === "scheduled_post") {
     return `/dashboard/events`;
   }

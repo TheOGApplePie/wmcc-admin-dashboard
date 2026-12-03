@@ -7,7 +7,7 @@ TypeScript, Supabase, and FullCalendar.
 
 - Draft/published events with multiple schedules, recurring sessions, and poster inheritance
 - Announcements
-- Social campaigns, post scheduling, and event-based proposal generation
+- Social campaigns, approvals, post scheduling, and event-based reminder generation
 - Community feedback
 - In-app notifications
 - Team and permission management
@@ -35,13 +35,10 @@ Available checks and production commands:
 ```bash
 npm run lint
 npx tsc --noEmit
-node scripts/test-instagram-requirements.cjs
 npm run build
 npm start
 ```
 
-The regression script checks social-post validation, image ratios, and Instagram
-credential selection. It does not connect to providers or publish posts.
 
 ## Environment variables
 
@@ -74,7 +71,7 @@ TIKTOK_BRAND_ORGANIC=false
 ```
 
 Configure these values separately in Vercel Production; `.env.local` is not uploaded
-by the GitHub workflows. `CRON_SECRET` must match the GitHub Actions secret; requests
+by the GitHub workflows. `CRON_SECRET` must match the secret configured in the active Lightsail scheduler; requests
 use `Authorization: Bearer <CRON_SECRET>`. The WhatsApp API token is a different
 secret, shared only between the CMS and the separate sender service.
 
@@ -119,7 +116,7 @@ The application relies on Supabase Auth, PostgreSQL row-level security, and
 `has_perm(module, action)` for authorization. After changing permission migrations, verify role
 presets and user overrides in the target environment.
 
-The current integration migrations are:
+Selected social integration migrations are:
 
 | Migration | Purpose |
 | --- | --- |
@@ -139,131 +136,106 @@ incompatible. Campaign and event fields are unaffected.
 
 ## Social scheduling
 
-Social campaigns group posts and may optionally be linked to one event. The module supports:
+Campaigns can be standalone or linked to an event. Event campaigns preview reminders
+at 28, 21, 14, 10, 7, 4, 2 and 0 days before each occurrence in Toronto time.
+The day-of reminder is eight hours before the event, clamped to midnight on the
+same date. Recurring overlaps favor the nearer occurrence. Instagram Feed, Story
+and Reel reminders are retained for the winning occurrence.
 
-- Campaign and post CRUD
-- Instagram Feed, Story, and Reel; WhatsApp; and TikTok Reel formats
-- Drafts and collision-safe scheduling
-- Three daily platform slots
-- Event/RRULE-based schedule proposals and reviews
-- Instagram carousels using media selected from Supabase Storage
-- Weekly proposal generation
+Posts use a selected exact time rather than fixed morning, afternoon or evening
+slots. Drafts do not reserve time; submitted and approved posts do. An exact
+platform collision moves the newer reservation forward in ten-minute increments
+and alerts the user. Automatic reminders stay within the event campaign boundary;
+manual event-linked posts may be scheduled after the event ends.
 
-Generated posts begin as proposals and require approval by someone with
-`social.publish` before delivery. Draft posts do not reserve schedule capacity.
-Manual generation can be previewed before saving; saving regenerates from current
-event/calendar data using the existing database version checks.
+An editor with `social.edit` can save drafts and submit a campaign or post for
+approval. Publishers receive a dashboard notification and can review, approve,
+or request revisions. Approval requires `social.publish` and `social.edit`.
+Campaign creation offers **Save as draft** and, depending on permissions, either
+**Save and publish** or **Save and request approval**. The campaign calendar can
+show event occurrences alongside posts and filter by platform, status, and campaign;
+the no-filter view includes cancelled posts and archived campaigns.
+Valid approved event-campaign defaults authorize future rolling generation.
+Approve and post now creates separate immediate posts; it does not send future
+milestone reminders early. Failed or uncertain deliveries may require review.
 
-WhatsApp approval records the approving user as `publisher_user_id` and requires
-their paired account. At send time, the separate WhatsApp service rechecks their
-publishing permission, active status, ownership, and connected session.
-
-Instagram creates a media container, then checks readiness. If ready, it publishes
-in the same delivery run. Otherwise, the container is saved as pending and checked
-by a later run. The daily health job checks account access and publishing quota;
-eligible long-lived tokens are renewed weekly and saved encrypted. Failed checks
-notify publishers. Expired or revoked tokens require reconnecting through Meta.
-
-Available formats in the editor do not establish production readiness. See
-[provider readiness](docs/social-provider-readiness.md) before enabling a provider.
+Reducing a recurrence count shows the affected post count and offers **Delete**
+(default) or **Move to draft**. Posts already in flight or sent are preserved.
+Deleting affected posts requires `social.delete`; moving them to draft requires
+`social.edit`.
+Moved occurrences beyond the new end must first be restored or removed. Save a
+count reduction separately from changes to the recurrence pattern or dates.
 
 ### Post content
 
 | Format | Media | Published text |
 | --- | --- | --- |
-| Instagram Story | One finished 4:5 JPEG, e.g. 1080 × 1350 | Text must already be in the image; no caption, hashtag, or alt-text fields |
-| Instagram Feed | One to ten 4:5 JPEGs, e.g. 1080 × 1350 | Caption, optional hashtags, required alt text per image |
+| Instagram Story | One finished 4:5 JPEG | Text is part of the image; no caption, hashtag, or alt-text fields |
+| Instagram Feed | One to ten 4:5 JPEGs | Caption, optional hashtags, and alt text per image |
 | Instagram Reel | One MP4 video; 9:16 recommended | Caption and optional hashtags |
-| WhatsApp | Optional single JPEG poster from `event-posters/public/`; no ratio requirement | Required message; put links directly in the message |
+| WhatsApp | Optional JPEG poster from `event-posters/public/` | Required message; include links in the message |
+| TikTok Reel | One video | Caption |
 
-Posts retain an internal title, campaign, format, date, time slot, and draft or
-scheduled status. There are no post notes, CTA buttons, collaborator invitations,
-or text-positioning controls. The app uses one ordered `media_items` list, stored
-as matching `media_urls` and `media_alt_texts` arrays without a duplicate `media_url`.
+Instagram Feed/Reel hashtags are appended at delivery; combined text is limited
+to 2,200 characters and 30 hashtags. The WhatsApp sender supports text and JPEG
+posters, not videos or interactive buttons. Provider availability and credentials
+must be checked separately; see [provider readiness](docs/social-provider-readiness.md).
 
-Feed/Reel hashtags are appended to the caption at delivery. Combined text must be
-at most 2,200 characters with at most 30 hashtags across both fields. WhatsApp
-retains the app's 2,200-character message limit. Its connected paired-account
-service supports text and JPEG posters, not videos or interactive CTA buttons.
+### Cron routes and monitoring
 
-### Cron routes
+Lightsail invokes the authenticated CMS endpoints; `vercel.json` has no cron
+entries. Keep the existing scheduler and do not enable the checked-in GitHub
+workflows in parallel without coordinating the cutover.
 
-| Route                  |   UTC schedule | Purpose                                   |
-| ---------------------- | -------------: | ----------------------------------------- |
-| `/api/cron/generation` | Monday `12:00` | Extend eligible event campaign proposals  |
-| `/api/cron/instagram-health` | Daily `11:00` | Check account access and renew eligible Instagram tokens |
-| `/api/cron/delivery` | Every 5 minutes | Send due posts, retry deliveries, and follow up Instagram containers |
+| Route | Purpose |
+| --- | --- |
+| `/api/cron/generation` | Extend approved event campaigns within the generation window |
+| `/api/cron/delivery` | Claim due posts, deliver them, and follow up provider processing |
+| `/api/cron/instagram-health` | Check Instagram credentials and renew eligible tokens |
 
-GitHub Actions schedules three endpoints; Vercel's cron list is empty. The unified
-`/api/cron/delivery` worker runs at :02, :07, …, :57. It claims only due work across
-all platforms, including Instagram containers awaiting processing. Morning,
-afternoon, and evening remain calendar slots, not separate cron jobs.
-Workflows remain gated until `SOCIAL_CRON_ENABLED=true` is set. Apply migration
-038 before enabling. See [GitHub setup and cutover](docs/social-cron-github.md).
+Generation marks successful campaigns due again after one day; the scheduler must
+invoke generation at least daily for a daily rolling window. Delivery claims at
+most one post per channel per run, so a backlog can take multiple runs to clear.
+`SOCIAL_DELIVERY_ENABLED=false` bypasses delivery without claiming posts;
+generation and Instagram health remain independent.
 
-The workflow files live in [`.github/workflows`](.github/workflows). Each calls the
-shared workflow, which runs [`scripts/run-social-cron.mjs`](scripts/run-social-cron.mjs)
-to make one authenticated GET to `{CMS_BASE_URL}/api/cron/{job}`. The CMS performs
-the work; GitHub never calls Instagram or the WhatsApp sender directly.
+Cron logs are structured JSON with run IDs and summaries. Monitor missing runs
+and HTTP failures; an individual failure returns HTTP 503. Pending provider
+processing and scheduled retries are reflected in the summary. Delivery failure notifications are currently separate
+from the state change and can be lost if notification insertion fails. Such failures are logged and make the run return HTTP 503, while other claimed work can continue.
 
-Configure repository Settings → Secrets and variables → Actions:
-
-| Kind | Name | Value |
-| --- | --- | --- |
-| Variable | `CMS_BASE_URL` | Production CMS HTTPS origin, without a path |
-| Secret | `CRON_SECRET` | Same value as Vercel Production |
-| Variable | `SOCIAL_CRON_ENABLED` | `true` when deployment and migrations are ready |
-| Optional secret | `VERCEL_AUTOMATION_BYPASS_SECRET` | Only when deployment protection requires it |
-
-Workflows support manual runs and must be on the default branch for scheduling.
-GitHub timing is best effort. Five-minute delivery polling creates about 8,640
-runs per 30-day month; account for private-repository Actions usage.
-
-All three routes return `ok` and `summary`. HTTP errors or `ok=false` fail the
-GitHub run. Pending processing and CMS-managed retries are normal outcomes.
-The runner never automatically retries a request that may already have sent posts.
-
-CMS logs include a run ID, start, and one completion summary with counts, status,
-and duration. Skips and failures include identifying context. Tokens and post
-content are not logged. Use GitHub summaries for counts and Vercel runtime logs
-for details.
-
-For a scheduling-only deployment, keep:
-
-```env
-SOCIAL_DELIVERY_ENABLED=false
-```
-
-The delivery worker authenticates and returns a bypass summary without claiming
-posts. Generation and Instagram health are independent of the delivery flag.
-Do not enable sending until the intended providers have passed acceptance checks.
-
-Detailed documentation:
-
-- [Social campaign behavior](docs/social-campaigns.md)
-- [Provider readiness](docs/social-provider-readiness.md)
-- [Manual acceptance cases](docs/social-manual-test-cases.md)
+See [social campaign planning and rollout](docs/social-campaign-planning.md) for
+the approval flow, recurrence behavior, migration order and verification limits.
 
 ## Deployment
 
-The application is deployed through Vercel.
+The dashboard is deployed through Vercel. The social redesign requires the matching
+dashboard code and migrations 061–083. The migrations have been reported as applied;
+verify the target database's migration history for each environment before deploying.
+Migration 079 revokes the old generator's access, so the new dashboard and generation
+endpoint must be deployed before normal generation can resume. Migration 060 has
+separate event RPC lockdown prerequisites: deploy the server-boundary dashboard
+before revoking the older authenticated RPCs.
 
-Before enabling scheduled work:
+After deployment, verify provider configuration, editor and publisher permissions,
+campaign approval, generation and delivery cron responses, and a controlled delivery.
+Review overdue posts before enabling or resuming automated sending. Keep the existing
+Lightsail scheduler and do not enable a second scheduler without coordinating ownership.
+See [social campaign planning and rollout](docs/social-campaign-planning.md) and
+[provider readiness](docs/social-provider-readiness.md) for further details.
 
-1. Keep GitHub's `SOCIAL_CRON_ENABLED` unset or `false`, and CMS delivery disabled.
-2. Apply pending migrations in numeric order, through 038.
-3. Configure production CMS and sender credentials, using Node.js 22 or newer.
-4. Push workflows to the default branch and deploy the CMS. Confirm Vercel's old
-   cron schedules are removed; `vercel.json` intentionally has an empty cron list.
-5. Configure GitHub's variables/secrets and set `SOCIAL_CRON_ENABLED=true`.
-6. Manually run Instagram health and verify its summary. Run delivery while disabled
-   to verify authentication and the bypass response.
-7. Review overdue posts, permissions, and provider readiness. Set
-   `SOCIAL_DELIVERY_ENABLED=true` in Vercel, redeploy, and verify a controlled post.
+## Documentation
 
-The delivery switch applies to all platforms. The worker can pick up overdue posts
-as soon as sending is enabled. Detailed cutover steps are in
-[the GitHub cron guide](docs/social-cron-github.md).
+- [Social campaign planning and rollout](docs/social-campaign-planning.md) covers
+  the current scheduling and approval design, recurrence changes, rollout limits,
+  and a manual acceptance checklist.
+- [Event schedules](docs/event-schedules.md) and [event workspace](docs/event-workspace.md)
+  describe event authoring and recurrence.
+- [Processing boundaries](docs/processing-boundaries.md) and
+  [database performance](docs/database-performance/README.md) document application
+  responsibilities and release verification.
+
+The `phase-a` documents record historical planning and may not reflect current behavior.
 
 ## Scheduled announcements
 

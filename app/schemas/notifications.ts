@@ -1,4 +1,4 @@
-export type NotificationType = "post_overdue" | "post_assigned" | "social_delivery_failed";
+export type NotificationType = "post_overdue" | "post_assigned" | "social_delivery_failed" | "social_approval_requested" | "social_revisions_requested";
 
 export interface Notification {
   id: number;

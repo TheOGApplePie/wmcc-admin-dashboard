@@ -14,6 +14,7 @@ export function ScheduleDateForm({
   run,
   onClose,
   onSplit,
+  onCancelled,
 }: Readonly<{
   event: BaseEvent;
   schedule: Schedule;
@@ -21,6 +22,7 @@ export function ScheduleDateForm({
   run: ReturnType<typeof useEventMutation>["run"];
   onClose: () => void;
   onSplit: (date: string, remainingCount: number | null) => void;
+  onCancelled: (requestId: string) => void;
 }>) {
   const formRef = useRef<HTMLFormElement>(null);
   const requestId = useRequestId();
@@ -47,7 +49,8 @@ export function ScheduleDateForm({
         start_at: action === "edit" ? utcInput(String(form.get("start"))) : undefined,
         end_at: action === "edit" ? utcInput(String(form.get("end"))) : undefined,
       };
-      await run(() => changeScheduleException({ ...payload, request_id: requestId(payload) }), () => { tracked.commit(); onClose(); });
+      const mutationId = requestId(payload);
+      await run(() => changeScheduleException({ ...payload, request_id: mutationId }), () => { tracked.commit(); onClose(); if (action === "cancel") onCancelled(mutationId); });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Check the dates.");
     } finally { setInspecting(false); }

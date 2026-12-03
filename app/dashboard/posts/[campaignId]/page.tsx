@@ -46,17 +46,22 @@ export default async function CampaignPage({
             </Link>
             <CampaignLifecycleControls
               id={campaign.id}
+              version={campaign.version}
               status={campaign.status}
+              handoff={campaign.social_campaign_approval_handoffs}
               eventPublished={
                 !campaign.event_id ||
                 campaign.events?.publication_status === "published"
               }
               canPublish={Boolean(permissions["social.publish"])}
+              canEdit={Boolean(permissions["social.edit"])}
               canDelete={Boolean(permissions["social.delete"])}
             />
           </div>
 
-          {campaign.needs_review && <CampaignReviewPanel campaign={campaign} canReview={Boolean(permissions["social.publish"])} />}
+          {campaign.event_id && permissions["events.view"] && <Link href={`/dashboard/events/${campaign.event_id}`} className="self-start text-sm font-semibold text-teal hover:underline">View linked event</Link>}
+
+          {(campaign.needs_review || campaign.schedule_review_pending || campaign.defaults_review_pending) && <CampaignReviewPanel campaign={campaign} canReview={Boolean(permissions["social.publish"])} canEdit={Boolean(permissions["social.edit"])} />}
 
           <CampaignPageActions
             key={`${campaign.id}:${campaign.version}:${campaign.status}`}

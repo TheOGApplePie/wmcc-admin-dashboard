@@ -270,7 +270,7 @@ async function tiktokRequest(path: string, body: Record<string, unknown>) {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8",
-    }, body: JSON.stringify(body),
+    }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
   });
   const payload = await jsonResponse(response);
   if (!response.ok || (payload.error?.code && payload.error.code !== "ok")) throw new ProviderRequestError(

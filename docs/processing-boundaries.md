@@ -33,6 +33,8 @@ The application follows database filtering and aggregation → server orchestrat
 
 See [campaign platform defaults](social-platform-defaults.md) for migration 044, selective copy behavior, approval invalidation and its regression checks.
 
+See [social campaign planning](social-campaign-planning.md) for the exact-time planner, generation boundaries, database indexes, rollout sequencing and remaining recurrence review limitation.
+
 ## Deployment and verification
 
 Apply `supabase/migrations/043_processing_boundaries.sql` before deploying the code. It adds two narrowly scoped SQL functions and an index for date-filtered calendar reads. Publisher notification insertion is service-role-only. Event option reads are invoker-security and explicitly require `social.edit`; existing RLS remains in effect.

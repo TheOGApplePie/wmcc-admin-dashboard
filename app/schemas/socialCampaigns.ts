@@ -26,10 +26,15 @@ export const SocialMediaItemZod = z.object({
   alt_text: z.string().trim().max(1_000),
 });
 
+const PlatformDefaultZod = z.object({ message: z.string().max(2200), poster: SocialMediaItemZod.nullable() }).strict();
 export const PlatformDefaultsZod = z.object({
-  instagram: z.object({ message: z.string().max(2200), poster: SocialMediaItemZod.nullable() }).strict().optional(),
-  whatsapp: z.object({ message: z.string().max(2200), poster: SocialMediaItemZod.nullable() }).strict().optional(),
-  tiktok: z.object({ message: z.string().max(2200), poster: SocialMediaItemZod.nullable() }).strict().optional(),
+  instagram: PlatformDefaultZod.optional(),
+  whatsapp: PlatformDefaultZod.optional(),
+  tiktok: PlatformDefaultZod.optional(),
+  instagram_feed: PlatformDefaultZod.optional(),
+  instagram_story: PlatformDefaultZod.optional(),
+  instagram_reel: PlatformDefaultZod.optional(),
+  tiktok_reel: PlatformDefaultZod.optional(),
 }).strict();
 export type PlatformDefaults = z.infer<typeof PlatformDefaultsZod>;
 
@@ -40,7 +45,7 @@ export const CreateCampaignZod = z
     event_id: z.coerce.number().int().positive().nullable().optional(),
     starts_on: z.iso.date().nullable().optional(),
     ends_on: z.iso.date().nullable().optional(),
-    default_channels: z.array(SocialPostChannelZod).default([]),
+    default_channels: z.array(SocialPostChannelZod).refine(channels => new Set(channels).size === channels.length, "Choose each channel only once.").default([]),
     platform_defaults: PlatformDefaultsZod.optional(),
     default_assigned_to: z.uuid().nullable().optional(),
     launch_occurrence_at: z.iso.datetime().nullable().optional(),
@@ -67,12 +72,54 @@ export const CampaignLifecycleZod = z.object({
   id: z.uuid(),
   action: z.enum(["activate", "pause", "resume", "complete"]),
 });
+export const ApproveCampaignPlanZod = z.object({ id: z.uuid(), version: z.number().int().positive(), request_id: z.uuid() });
 
 export const GenerateCampaignProposalZod = z.object({
   id: z.uuid(),
   preview: z.boolean().default(true),
   launch_behavior: z.enum(["next", "reminders_only"]).optional(),
 });
+
+export const PreviewCampaignPlanZod = z.object({
+  event_id: z.number().int().positive(),
+  channels: z.array(SocialPostChannelZod).min(1).max(5),
+  horizon_days: z.number().int().min(1).max(90).default(28),
+});
+
+const MilestoneZod = z.union([z.literal(28), z.literal(21), z.literal(14), z.literal(10), z.literal(7), z.literal(4), z.literal(2), z.literal(0)]);
+export const CampaignPlanPostZod = z.object({
+  title: z.string().trim().min(1).max(120),
+  channel: SocialPostChannelZod,
+  caption: z.string().max(2200),
+  media_items: z.array(SocialMediaItemZod).max(10),
+  hashtags: z.array(z.string().trim().min(1).max(100)).max(30),
+  planned_at: z.iso.datetime(),
+  origin: z.enum(["automatic", "customized", "manual"]),
+  source: z.object({
+    schedule_id: z.uuid(),
+    source_date: z.iso.date(),
+    milestone: MilestoneZod,
+    occurrence_at: z.iso.datetime(),
+  }).strict().nullable(),
+}).strict().superRefine((post, ctx) => {
+  if ((post.origin === "manual") !== (post.source === null)) ctx.addIssue({ code: "custom", path: ["source"], message: "Manual posts and event suggestions must retain their correct source." });
+});
+
+export const CreateCampaignPlanZod = z.object({
+  request_id: z.uuid(),
+  campaign: CreateCampaignZod,
+  posts: z.array(CampaignPlanPostZod).min(1, "Add at least one post.").max(500),
+  event_version: z.number().int().positive().nullable(),
+  schedule_versions: z.array(z.tuple([z.uuid(), z.number().int().positive(), z.boolean()])).max(100),
+  suppressed: z.array(z.object({ schedule_id: z.uuid(), source_date: z.iso.date(), milestone: MilestoneZod, channel: SocialPostChannelZod }).strict()).max(1000).default([]),
+}).strict();
+export const CreateCampaignNowZod = CreateCampaignPlanZod.extend({
+  now_posts: z.array(CampaignPlanPostZod.safeExtend({ request_id: z.uuid() })).min(1).max(5),
+});
+
+export const UpdatePlannedPostZod = CampaignPlanPostZod.safeExtend({ id: z.uuid(), version: z.number().int().positive() });
+export const SaveExactPostZod = CampaignPlanPostZod.safeExtend({ id: z.uuid(), version: z.number().int().positive(), request_id: z.uuid(), approve: z.boolean(), post_now: z.boolean().default(false) });
+export const CreateExactPostZod = CampaignPlanPostZod.safeExtend({ campaign_id: z.uuid(), request_id: z.uuid(), approve: z.boolean(), post_now: z.boolean().default(false), cancellation_request_id: z.uuid().nullable().default(null) });
 
 export const ReviewVerdictZod = z.object({ campaign_id: z.uuid(), version: z.number().int().positive() });
 
@@ -170,6 +217,7 @@ export type SocialPostStatus =
   | "cancelled";
 
 export interface SocialCalendarPost {
+  approval_handoff?: { status: "pending" | "revisions_requested" | "approved"; revision_message: string | null } | null;
   id: string;
   campaign_id: string;
   campaign_name: string;
@@ -186,6 +234,9 @@ export interface SocialCalendarPost {
   scheduled_date: string | null;
   time_slot: "morning" | "afternoon" | "evening" | null;
   scheduled_at: string | null;
+  planned_at?: string | null;
+  post_kind?: "normal" | "cancellation";
+  cancellation_request_id?: string | null;
   status: SocialPostStatus;
   publisher_user_id?: string | null;
   attempt_count: number;
@@ -198,6 +249,7 @@ export interface SocialCalendarPost {
 }
 
 export interface SocialCampaign {
+  social_campaign_approval_handoffs?: { status: "pending" | "revisions_requested" | "approved"; revision_message: string | null } | null;
   id: string;
   version: number;
   name: string;
@@ -206,6 +258,8 @@ export interface SocialCampaign {
   status: CampaignStatus;
   needs_review: boolean;
   review_reason: string | null;
+  schedule_review_pending?: boolean;
+  defaults_review_pending?: boolean;
   starts_on: string | null;
   ends_on: string | null;
   default_channels: SocialPostChannel[];
@@ -245,4 +299,4 @@ export interface AdminUserOption {
 }
 
 /** Minimal campaign list DTO; detailed snapshots remain server-side until requested. */
-export type SocialCampaignSummary = Pick<SocialCampaign, "id" | "name" | "description" | "status" | "created_at">;
+export type SocialCampaignSummary = Pick<SocialCampaign, "id" | "name" | "description" | "status" | "created_at" | "event_id" | "social_campaign_approval_handoffs">;

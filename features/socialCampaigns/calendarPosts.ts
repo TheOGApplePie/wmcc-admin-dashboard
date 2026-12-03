@@ -4,14 +4,15 @@ import type { SocialPostQuery } from "./lib/query";
 import type { z } from "zod";
 import type { SocialCalendarPost } from "@/app/schemas/socialCampaigns";
 
-export const CALENDAR_POST_FIELDS = "id,campaign_id,version,needs_review,review_reason,title,caption,media_urls,media_alt_texts,hashtags,channel,schedule_platform,scheduled_date,time_slot,scheduled_at,status,publisher_user_id,attempt_count,retryable,reconciliation_required,next_attempt_at,provider_error,external_id,provider_processing_started_at,social_campaigns!inner(name,status)";
+export const CALENDAR_POST_FIELDS = "id,campaign_id,version,needs_review,review_reason,title,caption,media_urls,media_alt_texts,hashtags,channel,schedule_platform,scheduled_date,time_slot,scheduled_at,planned_at,post_kind,cancellation_request_id,status,publisher_user_id,attempt_count,retryable,reconciliation_required,next_attempt_at,provider_error,external_id,provider_processing_started_at,social_campaigns!inner(name,status),social_post_approval_handoffs(status,revision_message)";
 type PostRow = Omit<SocialCalendarPost, "campaign_name" | "campaign_status" | "post_title" | "media_items"> & {
   title: string; media_urls: string[]; media_alt_texts: string[];
   social_campaigns: { name: string; status: SocialCalendarPost["campaign_status"] };
+  social_post_approval_handoffs: SocialCalendarPost["approval_handoff"];
 };
 export function calendarPost(row: PostRow): SocialCalendarPost {
-  const { title, media_urls, media_alt_texts, social_campaigns, ...post } = row;
-  return { ...post, post_title: title, campaign_name: social_campaigns.name, campaign_status: social_campaigns.status,
+  const { title, media_urls, media_alt_texts, social_campaigns, social_post_approval_handoffs, ...post } = row;
+  return { ...post, approval_handoff: social_post_approval_handoffs, post_title: title, campaign_name: social_campaigns.name, campaign_status: social_campaigns.status,
     media_items: media_urls.map((url, index) => ({ url, alt_text: media_alt_texts[index] ?? "" })) };
 }
 export async function readCalendarPost(supabase: SupabaseClient, id: string): Promise<SocialCalendarPost> {
@@ -22,11 +23,11 @@ export async function readCalendarPost(supabase: SupabaseClient, id: string): Pr
 
 export type CalendarPostSummary = Pick<SocialCalendarPost,
   "id" | "campaign_id" | "campaign_status" | "version" | "needs_review" | "post_title" |
-  "schedule_platform" | "scheduled_date" | "time_slot" | "scheduled_at" | "status" |
+  "schedule_platform" | "scheduled_date" | "time_slot" | "scheduled_at" | "planned_at" | "status" |
   "provider_processing_started_at" | "retryable" | "next_attempt_at" | "external_id"
 >;
 
-export const CALENDAR_SUMMARY_FIELDS = "id,campaign_id,version,needs_review,title,schedule_platform,scheduled_date,time_slot,scheduled_at,status,provider_processing_started_at,retryable,next_attempt_at,external_id,social_campaigns!inner(status)";
+export const CALENDAR_SUMMARY_FIELDS = "id,campaign_id,version,needs_review,title,schedule_platform,scheduled_date,time_slot,scheduled_at,planned_at,status,provider_processing_started_at,retryable,next_attempt_at,external_id,social_campaigns!inner(status)";
 
 type SummaryRow = Omit<CalendarPostSummary, "post_title" | "campaign_status"> & {
   title: string;
@@ -40,8 +41,7 @@ export function calendarSummary({ title, social_campaigns, ...post }: SummaryRow
 export async function readCalendarPosts(supabase: SupabaseClient, input: z.output<typeof SocialPostQuery>) {
   let query = supabase
     .from("social_posts")
-    .select(CALENDAR_POST_FIELDS, { count: "exact" })
-    .neq("status", "cancelled");
+    .select(CALENDAR_POST_FIELDS, { count: "exact" });
   if (input.campaignId) query = query.eq("campaign_id", input.campaignId);
   if (input.excludeCampaignId)
     query = query.neq("campaign_id", input.excludeCampaignId);
@@ -87,7 +87,7 @@ export async function readCalendarPosts(supabase: SupabaseClient, input: z.outpu
   if (input.through) query = query.lt("scheduled_date", input.through);
   const { data, error, count } = await query
     .order("scheduled_date", { nullsFirst: false })
-    .order("time_slot")
+    .order("display_at", { nullsFirst: false })
     .order("id")
     .range(
       (input.page - 1) * input.pageSize,
