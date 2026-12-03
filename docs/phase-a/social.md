@@ -1,10 +1,13 @@
 # A4 — Social campaigns functional specification
 
+> Historical design record. For the current scheduling and approval workflow, see
+> [social campaign planning and deployment](../social-campaign-planning.md).
+
 ## Baseline and capability inventory
 
-Authoritative current post consolidation is migration 032 plus 034–038, 040–041 and 044; early social docs and migrations describe replaced tables/permissions. Campaign status enum in 012 is `draft`, `active`, `paused`, `completed`, `archived`; UI `features/socialCampaigns/components/CampaignLifecycleControls.tsx` exposes activate/pause/resume/complete/remove. `actions/socialCampaigns.ts`, `features/socialCampaigns/generation/runCampaignGeneration.ts`, scheduling modules, calendar and manual-post modals implement generation, editing and review. `social_posts` stores one publication/channel, proposal/source keys, content, consent, timing, attempts, error, provider IDs and key. Migration 040 archives pending posts by cancelling and clearing schedule and consent, but preserves in-flight work. 041 uses canonical post operations for bulk actions. `app/api/cron/_cronHandler.ts` recovers stale work, claims and invokes existing providers; 036/038 define claim/polling behavior. `features/socialCampaigns/instagram/imageValidation.ts` and `ManualPostModal.tsx` require 4:5 feed and 9:16 story JPEG; there is no image generation implementation found in this checkout. `scripts/test-instagram-requirements.cjs` exists; other documented runners referenced in prior docs are absent in current checkout. `social.view/edit/publish/delete` is current permission model per migration 032 and `docs/social-permissions.md`, not the older permissions listed in `docs/social-campaigns.md`.
+At the time of this review, social post consolidation used migrations 032, 034–038, 040–041 and 044. The current implementation has since changed; consult the linked planning document for the present generation and approval flow.
 
-Repository has `.github/workflows/cron-delivery.yml`, generation and health jobs plus `docs/social-cron-github.md`. User says preserve AWS Lightsail cron: actual deployment and whether both schedulers operate are unknown. Preserve all deployed infrastructure until verified; do not add competing jobs.
+The repository has GitHub Actions cron workflows. Production scheduling runs on Lightsail; do not enable competing schedules without coordinating the cutover.
 
 | Capability | Actor/permission | Existing and remaining gap |
 | --- | --- | --- |

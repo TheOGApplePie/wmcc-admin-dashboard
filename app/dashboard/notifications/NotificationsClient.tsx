@@ -23,6 +23,8 @@ function timeAgo(dateStr: string): string {
 const TYPE_META: Record<string, { label: string; variant: "amber" | "violet" | "teal" | "muted" }> = {
   post_overdue:  { label: "Overdue Post", variant: "amber"  },
   post_assigned: { label: "Assignment",   variant: "violet" },
+  social_approval_requested: { label: "Approval requested", variant: "amber" },
+  social_revisions_requested: { label: "Revisions requested", variant: "amber" },
 };
 
 export default function NotificationsClient({ initialNotifications, initialUnread, page, total }: Readonly<{ initialNotifications: Notification[]; initialUnread: number; page: number; total: number }>) {
@@ -104,9 +106,9 @@ export default function NotificationsClient({ initialNotifications, initialUnrea
                   </div>
 
                   <div className="flex flex-col gap-1 shrink-0">
-                    {n.entity_type === "scheduled_post" && (
+                    {(n.entity_type === "scheduled_post" || (n.entity_type === "social_campaign" && /^[0-9a-f-]{36}$/i.test(n.entity_id))) && (
                       <Link
-                        href="/dashboard/posts"
+                        href={n.entity_type === "social_campaign" ? `/dashboard/posts/${n.entity_id}` : "/dashboard/posts"}
                         className="text-[12px] text-teal hover:text-teal-dark transition-colors font-medium"
                         onClick={() => handleRead(n)}
                       >

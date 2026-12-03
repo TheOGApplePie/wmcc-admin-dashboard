@@ -12,19 +12,3 @@ export function addCalendarDays(date: string, amount: number): string {
   value.setUTCDate(value.getUTCDate() + amount);
   return value.toISOString().slice(0, 10);
 }
-
-export function calendarDayDifference(later: string, earlier: string): number {
-  assertDateOnly(later);
-  assertDateOnly(earlier);
-  return Math.round(
-    (Date.parse(`${later}T12:00:00Z`) - Date.parse(`${earlier}T12:00:00Z`)) / 86_400_000,
-  );
-}
-
-export function mondayWeekKey(date: string): string {
-  assertDateOnly(date);
-  const value = new Date(`${date}T12:00:00Z`);
-  const daysSinceMonday = (value.getUTCDay() + 6) % 7;
-  return addCalendarDays(date, -daysSinceMonday);
-}
-

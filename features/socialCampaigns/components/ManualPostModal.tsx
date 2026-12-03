@@ -1,15 +1,22 @@
 "use client";
 
 import { postStatusLabel } from "../lib/postApproval";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import toast from "react-hot-toast";
-import { createManualSocialPost, deleteSocialPost, updateSocialPost, reconcileSocialPost } from "@/actions/socialCampaigns";
-import { CreateManualSocialPostZod } from "@/app/schemas/socialCampaigns";
+import { createExactSocialPost, deleteSocialPost, saveExactSocialPost, reconcileSocialPost, submitPostForApproval, requestPostRevisions } from "@/actions/socialCampaigns";
 import type { SocialCalendarPost, SocialCampaign, SocialPostChannel } from "@/app/schemas/socialCampaigns";
-import { localSlotLabel } from "@/features/socialCampaigns/scheduling/slots";
+import { scheduledAtFor } from "@/features/socialCampaigns/scheduling/slots";
 import CopyPostDetailsModal from "./CopyPostDetailsModal";
 import StorageMediaPicker from "@/app/components/ui/StorageMediaPicker";
+import { Temporal } from "temporal-polyfill";
+import { formatInTimeZone } from "date-fns-tz";
+import type { z } from "zod";
+import type { CampaignPlanPostZod } from "@/app/schemas/socialCampaigns";
+import { useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
+import { useAccessibleOverlay } from "@/features/navigation/useAccessibleOverlay";
+
+export type PlanningPost = z.infer<typeof CampaignPlanPostZod> & { key: string };
 
 type PostDraft = { channel: SocialPostChannel;
   hashtags: string;
@@ -34,6 +41,11 @@ export default function ManualPostModal({
   onUpdated,
   onDeleted,
   onCopied,
+  planningPost: providedPlanningPost,
+  onSavePlanningPost,
+  cancellationRequestId,
+  cancellationTitle,
+  cancellationAction,
 }: Readonly<{
   campaigns?: Pick<SocialCampaign, "id" | "name" | "status">[]; initialCampaignId: string | null; initialDate: string | null;
   delivery?: SocialCalendarPost | null;
@@ -42,24 +54,60 @@ export default function ManualPostModal({
   onClose: () => void; onCreated?: (deliveries: SocialCalendarPost[]) => void;
   onCopied?: (posts: SocialCalendarPost[]) => void;
   onUpdated?: (delivery: SocialCalendarPost) => void; onDeleted?: (id: string) => void;
+  planningPost?: PlanningPost;
+  onSavePlanningPost?: (post: PlanningPost) => void;
+  cancellationRequestId?: string;
+  cancellationTitle?: string;
+  cancellationAction?: "schedule" | "now";
 }>) {
+  const plannedInstant = providedPlanningPost?.planned_at ?? delivery?.planned_at ?? delivery?.scheduled_at ??
+    (delivery?.scheduled_date && delivery.time_slot ? scheduledAtFor(delivery.scheduled_date, delivery.time_slot) : null);
+  const planningPost = providedPlanningPost;
+  const request = useRef<{ payload: string; id: string } | null>(null);
   const [campaignId, setCampaignId] = useState(delivery?.campaign_id ?? initialCampaignId ?? "");
-  const [title, setTitle] = useState(delivery?.post_title ?? "");
-  const [sharedCaption, setSharedCaption] = useState(delivery?.caption ?? "");
-  const [mediaItems, setMediaItems] = useState<SocialCalendarPost["media_items"]>(delivery?.media_items ?? [],
+  const [title, setTitle] = useState(planningPost?.title ?? delivery?.post_title ?? cancellationTitle ?? "");
+  const [sharedCaption, setSharedCaption] = useState(planningPost?.caption ?? delivery?.caption ?? "");
+  const [mediaItems, setMediaItems] = useState<SocialCalendarPost["media_items"]>(planningPost?.media_items ?? delivery?.media_items ?? [],
   );
-  const [date, setDate] = useState(delivery?.scheduled_date ?? initialDate ?? "");
-  const [slot, setSlot] = useState<"morning" | "afternoon" | "evening" | "">(delivery?.time_slot ?? "");
-  const [postDraft, setPostDraft] = useState<PostDraft | null>(delivery ? { ...EMPTY(delivery.channel), hashtags: delivery.hashtags.join(", ") } : null);
+  const [date, setDate] = useState(plannedInstant ? formatInTimeZone(plannedInstant, "America/Toronto", "yyyy-MM-dd") : delivery?.scheduled_date ?? initialDate ?? "");
+  const [exactTime, setExactTime] = useState(plannedInstant ? formatInTimeZone(plannedInstant, "America/Toronto", "HH:mm") : "");
+  const [postDraft, setPostDraft] = useState<PostDraft | null>(planningPost ? { ...EMPTY(planningPost.channel), hashtags: planningPost.hashtags.join(", ") } : delivery ? { ...EMPTY(delivery.channel), hashtags: delivery.hashtags.join(", ") } : null);
   const [copying, setCopying] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [requestingRevisions, setRequestingRevisions] = useState(false);
+  const [revisionMessage, setRevisionMessage] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const guard = useNavigationGuard();
+  const register = guard?.register;
+  useEffect(() => {
+    register?.("social-post-editor", { dirty, busy: saving, discard: () => {} });
+    return () => register?.("social-post-editor", null);
+  }, [register, dirty, saving]);
+  const closeEditor = () => { if (guard) guard.request(onClose, ["social-post-editor"]); else if (!dirty || window.confirm("Discard this unsaved post?")) onClose(); };
+  const overlayRef = useAccessibleOverlay(closeEditor);
+  const handoff = async (revision: boolean) => {
+    if (!delivery) return;
+    setSaving(true);
+    try {
+      if (revision) {
+        const result = await requestPostRevisions({ id: delivery.id, version: delivery.version, message: revisionMessage });
+        if (!result?.data || result.data.error || !result.data.data) throw new Error(result?.data?.error || result?.serverError || "Could not request revisions.");
+        onUpdated?.(result.data.data); toast.success("Revisions requested.");
+      } else {
+        const result = await submitPostForApproval({ id: delivery.id, version: delivery.version });
+        if (!result?.data || result.data.error || !result.data.data) throw new Error(result?.data?.error || result?.serverError || "Could not submit the post.");
+        onUpdated?.(result.data.data.post); toast.success(result.data.data.adjusted ? "Submitted; the time moved to avoid a conflict." : "Post submitted for approval.");
+      }
+      onClose();
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not update the approval request."); }
+    finally { setSaving(false); }
+  };
   const [evidence, setEvidence] = useState("");
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const activeCampaigns = campaigns.filter((campaign) => campaign.status !== "archived" && campaign.status !== "completed");
   const selectedCampaignStatus = delivery?.campaign_status ?? campaigns.find((campaign) => campaign.id === campaignId)?.status;
-  const campaignCanSchedule = selectedCampaignStatus === "active";
+  const campaignCanSchedule = selectedCampaignStatus === "active" || Boolean(cancellationRequestId || delivery?.post_kind === "cancellation");
   const selectedChannel = postDraft?.channel ?? "";
-  const labelDate = date || new Date().toISOString().slice(0, 10);
   const selectChannel = (channel: SocialPostChannel | "") => {
     const previousChannel = postDraft?.channel;
     if (channel && previousChannel) {
@@ -80,10 +128,13 @@ export default function ManualPostModal({
   const hashtagText = effective?.hashtags.split(",").map(tag => tag.trim().replace(/^#/, "")).filter(Boolean).map(tag => `#${tag}`).join(" ") ?? "";
   const publishedTextLength = [effective?.caption.trim() ?? "", hashtagText].filter(Boolean).join("\n\n").length;
   const selectedMediaUrls = mediaItems.map(item => item.url);
-  const setSelectedMediaUrls = (urls: string[]) => setMediaItems(current => {
-    const altByUrl = new Map(current.map(item => [item.url, item.alt_text]));
-    return urls.map(url => ({ url, alt_text: altByUrl.get(url) ?? "" }));
-  });
+  const setSelectedMediaUrls = (urls: string[]) => {
+    setDirty(true);
+    setMediaItems(current => {
+      const altByUrl = new Map(current.map(item => [item.url, item.alt_text]));
+      return urls.map(url => ({ url, alt_text: altByUrl.get(url) ?? "" }));
+    });
+  };
   const moveMedia = (index: number, direction: -1 | 1) => {
     const destination = index + direction;
     if (destination < 0 || destination >= selectedMediaUrls.length) return;
@@ -92,45 +143,57 @@ export default function ManualPostModal({
     setSelectedMediaUrls(urls);
   };
 
-  const submit = async (mode: "draft" | "scheduled") => {
-    if (!campaignId) return toast.error("Select a campaign.");
-    if (!title.trim()) return toast.error("Enter an internal title.");
-    if (!effective) return toast.error("Select a platform.");
-    const validation = CreateManualSocialPostZod.safeParse({
-      ...effective, campaign_id: campaignId, title, mode,
-      hashtags: effective.hashtags.split(",").map(item => item.trim().replace(/^#/, "")).filter(Boolean),
-      scheduled_date: date || null, time_slot: slot || null,
-    });
-    if (!validation.success) return toast.error(validation.error.issues[0].message);
+  const submit = async (mode: "draft" | "scheduled" | "now") => {
+    if (!title.trim() || !effective || (mode !== "now" && (!date || !exactTime))) return toast.error("Enter a title, platform, date and time.");
+    if (!planningPost && !campaignId) return toast.error("Select a campaign.");
     setSaving(true);
     try {
-    if (delivery) {
-      const variant = effective;
-      const result = await updateSocialPost({
-        id: delivery.id, version: delivery.version,
-        title, caption: variant.caption, media_items: variant.media_items,
-        hashtags: variant.hashtags.split(",").map((item) => item.trim().replace(/^#/, "")).filter(Boolean),
-        channel: variant.channel, scheduled_date: date || null, time_slot: slot || null,
-        status: mode,
-      });
-      setSaving(false);
-      if (!result?.data || result.data.error) return toast.error(result?.data?.error || result?.serverError || "Unable to save post.");
-      if (result.data.data) onUpdated?.(result.data.data);
-      toast.success(mode === "scheduled" ? "Post scheduled." : "Draft saved.");
+      let plannedAt = "2099-01-01T00:00:00.000Z";
+      if (mode !== "now") {
+        const plain = Temporal.PlainDateTime.from(`${date}T${exactTime}`);
+        const zoned = plain.toZonedDateTime("America/Toronto", { disambiguation: "compatible" });
+        if (!zoned.toPlainDateTime().equals(plain)) throw new RangeError("Nonexistent local time.");
+        const instant = zoned.toInstant();
+        if (instant.epochMilliseconds <= Date.now()) return toast.error("Choose a future time.");
+        plannedAt = new Date(instant.epochMilliseconds).toISOString();
+      }
+      const post = { title: title.trim(), channel: effective.channel, caption: effective.caption, media_items: effective.media_items,
+        hashtags: effective.hashtags.split(",").map(item => item.trim().replace(/^#/, "")).filter(Boolean),
+        planned_at: plannedAt, origin: planningPost?.source ? "customized" as const : "manual" as const,
+        source: planningPost?.source ?? null };
+      if (planningPost && onSavePlanningPost) {
+        onSavePlanningPost({ ...planningPost, ...post });
+      } else if (delivery) {
+        const payload = { ...post, id: delivery.id, version: delivery.version, approve: mode !== "draft", post_now: mode === "now" };
+        const serialized = JSON.stringify(payload);
+        if (request.current?.payload !== serialized) request.current = { payload: serialized, id: crypto.randomUUID() };
+        const result = await saveExactSocialPost({ ...payload, request_id: request.current.id });
+        if (!result?.data?.data || result.data.error) throw new Error(result?.data?.error || result?.serverError || "Unable to save the post.");
+        onUpdated?.(result.data.data.post);
+        if (mode === "now") {
+          const saved = result.data.data.post;
+          if (saved.status === "sent") toast.success("Post published.");
+          else if (saved.status === "failed") toast.error(saved.provider_error || "The provider could not publish the post; review its status.");
+          else toast.success(result.data.data.adjusted ? `Post scheduled at ${formatInTimeZone(saved.scheduled_at!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : result.data.data.attempted ? "Post submitted to the provider." : "Post queued; delivery is unavailable or the channel is busy.");
+        } else toast.success(result.data.data.adjusted ? `Post moved to ${formatInTimeZone((result.data.data.post.scheduled_at ?? result.data.data.post.planned_at)!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : mode === "scheduled" ? "Post approved and scheduled." : result.data.data.post.status === "proposed" ? "Changes saved for approval." : "Draft saved; approval removed.");
+      } else {
+        const payload = { ...post, campaign_id: campaignId, approve: mode !== "draft", post_now: mode === "now", cancellation_request_id: cancellationRequestId ?? null };
+        const serialized = JSON.stringify(payload);
+        if (request.current?.payload !== serialized) request.current = { payload: serialized, id: crypto.randomUUID() };
+        const result = await createExactSocialPost({ ...payload, request_id: request.current.id });
+        if (!result?.data?.data || result.data.error) throw new Error(result?.data?.error || result?.serverError || "Unable to create the post.");
+        onCreated?.([result.data.data.post]);
+        if (mode === "now") {
+          const saved = result.data.data.post;
+          if (saved.status === "sent") toast.success("Post published.");
+          else if (saved.status === "failed") toast.error(saved.provider_error || "The provider could not publish the post; review its status.");
+          else toast.success(result.data.data.adjusted ? `Post scheduled at ${formatInTimeZone(saved.scheduled_at!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : result.data.data.attempted ? "Post submitted to the provider." : "Post queued; delivery is unavailable or the channel is busy.");
+        } else toast.success(result.data.data.adjusted ? `Post scheduled at ${formatInTimeZone(result.data.data.post.scheduled_at!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : mode === "scheduled" ? "Post approved and scheduled." : "Draft saved.");
+      }
       onClose();
-      return;
-    }
-    const variant = effective;
-    const result = await createManualSocialPost({
-      campaign_id: campaignId, title, scheduled_date: date || null, time_slot: slot || null, mode,
-      channel: variant.channel, caption: variant.caption, media_items: variant.media_items, hashtags: variant.hashtags.split(",").map((item) => item.trim().replace(/^#/, "")).filter(Boolean),
-    });
-    if (!result?.data || result.data.error) { setSaving(false); return toast.error(result?.data?.error || result?.serverError || "Unable to save post."); }
-    setSaving(false);
-    if (result.data.data) onCreated?.([result.data.data]);
-    toast.success(mode === "scheduled" ? "Post scheduled." : "Draft saved.");
-    onClose();
-    } catch { toast.error("Unable to save. Your edits are retained; reload the post if the connection was interrupted."); } finally { setSaving(false); }
+    } catch (error) {
+      toast.error(error instanceof RangeError ? "That local time does not exist in Toronto. Choose another time." : error instanceof Error ? error.message : "Unable to save the post.");
+    } finally { setSaving(false); }
   };
   const remove = async () => {
     if (!delivery) return;
@@ -155,22 +218,26 @@ export default function ManualPostModal({
     } catch (error) { toast.error(error instanceof Error ? error.message : "Unable to reconcile the post."); }
     finally { setSaving(false); }
   };
-  const locked = Boolean(delivery && (delivery.reconciliation_required || ["due", "processing", "provider_processing", "sent", "skipped", "cancelled"].includes(delivery.status) || delivery.provider_processing_started_at || (delivery.status === "failed" && (delivery.retryable || delivery.next_attempt_at || delivery.external_id))));
+  const pendingEditorLock = Boolean(delivery && !canPublish && (delivery.approval_handoff?.status === "pending" || (delivery.status === "proposed" && delivery.campaign_status === "draft")));
+  const locked = Boolean(delivery && (pendingEditorLock || delivery.reconciliation_required || ["due", "processing", "provider_processing", "sent", "skipped", "cancelled"].includes(delivery.status) || delivery.provider_processing_started_at || (delivery.status === "failed" && (delivery.retryable || delivery.next_attempt_at || delivery.external_id))));
 
-  return ( <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <section role="dialog" aria-modal="true" aria-labelledby="manual-post-title" className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-surface p-6 shadow-xl">
-        <div className="mb-5 flex items-center justify-between"><div><h2 id="manual-post-title" className="text-xl font-semibold text-ink">{delivery ? "Edit campaign post" : "New campaign post"}</h2><p className="text-sm text-muted">Required fields depend on the selected platform.</p></div><button type="button" onClick={onClose} className="px-3 py-2 text-sm text-muted">Close</button></div>
-        {locked && <p role="status" className="mb-3 text-sm text-amber-700">This post cannot be edited while publication, retry, or provider reconciliation is pending, or after completion.</p>}
+  return ( <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeEditor()}>
+      <section ref={overlayRef} role="dialog" aria-modal="true" aria-labelledby="manual-post-title" tabIndex={-1} className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-surface p-6 shadow-xl outline-none">
+        <div className="mb-5 flex items-center justify-between"><div><h2 id="manual-post-title" className="text-xl font-semibold text-ink">{cancellationRequestId ? "Cancellation post" : delivery ? "Edit campaign post" : "New campaign post"}</h2><p className="text-sm text-muted">Required fields depend on the selected platform.</p></div><button type="button" onClick={closeEditor} className="px-3 py-2 text-sm text-muted">Close</button></div>
+        {locked && <p role="status" className="mb-3 text-sm text-amber-700">{pendingEditorLock ? "This post is awaiting approval. A publisher can request revisions to return it to draft." : "This post cannot be edited while publication, retry, or provider reconciliation is pending, or after completion."}</p>}
+        {!canEdit && !locked && <p role="status" className="mb-3 text-sm text-muted">You have read-only access to this post.</p>}
         {delivery?.needs_review && <p className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">{delivery.review_reason ?? "Review this post's content and date before publishing."}</p>}
         {delivery && <p className="mb-3 text-sm font-semibold">Status: {postStatusLabel(delivery.status)}</p>}
+        {delivery?.approval_handoff?.status === "pending" && <p className="mb-3 text-sm text-amber-800">Awaiting approval · the proposed time is reserved.</p>}
+        {requestingRevisions && <div className="mb-4 rounded-xl border border-amber-300 p-3"><label className="block text-sm font-semibold">What needs to change?<textarea value={revisionMessage} onChange={event => setRevisionMessage(event.target.value)} maxLength={2000} className="mt-1 min-h-24 w-full rounded-xl border border-line p-2 font-normal" /></label><div className="mt-2 flex gap-3"><button type="button" onClick={() => setRequestingRevisions(false)}>Cancel</button><button type="button" disabled={saving || !revisionMessage.trim()} onClick={() => handoff(true)} className="rounded-lg bg-teal px-3 py-2 text-sm text-white disabled:opacity-50">Send request</button></div></div>}
         {delivery?.reconciliation_required && canPublish && <div className="mb-4 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
           <p>Check the provider before deciding whether the post was sent. The record will not retry automatically. Do not include personal information in the evidence note.</p>
           <label className="block font-semibold">Evidence checked<textarea value={evidence} onChange={(event) => setEvidence(event.target.value)} maxLength={500} className="mt-1 block w-full rounded-lg border border-line bg-white p-2 font-normal" /></label>
           <div className="flex flex-wrap gap-2"><button type="button" disabled={saving} onClick={() => reconcile("sent")} className="rounded-lg border border-teal px-3 py-2 font-semibold">Mark as sent</button><button type="button" disabled={saving} onClick={() => reconcile("draft")} className="rounded-lg border border-teal px-3 py-2 font-semibold">Confirmed not sent: reschedule</button></div>
         </div>}
         {delivery?.status === "failed" && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><p className="font-semibold">{delivery.retryable ? `Retry pending after attempt ${delivery.attempt_count} of 3` : "Manual intervention required"}</p><p className="mt-1 text-xs">{delivery.provider_error ?? "The provider did not return an error message."}</p>{!delivery.retryable && !delivery.reconciliation_required && canPublish && <p className="mt-1 text-xs">Correct the content or configuration, then schedule the post again to start a fresh attempt cycle.</p>}</div>}
-        <fieldset disabled={locked || saving || !canEdit} className="grid gap-4 disabled:opacity-75 md:grid-cols-2">
-          <label className="flex flex-col gap-1 text-sm font-medium text-ink">Campaign<select value={campaignId} disabled={Boolean(delivery)} onChange={(event) => setCampaignId(event.target.value)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal">{delivery && <option value={delivery.campaign_id}>{delivery.campaign_name}</option>}<option value="">Select campaign</option>{activeCampaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}</select></label>
+        <fieldset disabled={locked || saving || !canEdit} onChange={() => setDirty(true)} className="grid gap-4 disabled:opacity-75 md:grid-cols-2">
+          {!planningPost && <label className="flex flex-col gap-1 text-sm font-medium text-ink">Campaign<select value={campaignId} disabled={Boolean(delivery)} onChange={(event) => setCampaignId(event.target.value)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal">{delivery && <option value={delivery.campaign_id}>{delivery.campaign_name}</option>}<option value="">Select campaign</option>{activeCampaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}</select></label>}
           <label className="flex flex-col gap-1 text-sm font-medium text-ink">Internal title<input value={title} onChange={(event) => setTitle(event.target.value)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal" /></label>
            <label className="flex flex-col gap-1 text-sm font-medium text-ink md:col-span-2">Platform and format<select value={selectedChannel} onChange={(event) => selectChannel(event.target.value as SocialPostChannel | "")} className="rounded-xl border border-line bg-white px-3 py-2 font-normal"><option value="">Select one platform</option><option value="instagram_feed">Instagram Feed</option><option value="instagram_story">Instagram Story</option><option value="instagram_reel">Instagram Reel</option><option value="whatsapp">WhatsApp</option><option value="tiktok_reel">TikTok Reel</option></select></label>
           {selectedChannel !== "instagram_story" && <label className="flex flex-col gap-1 text-sm font-medium text-ink md:col-span-2">
@@ -204,11 +271,11 @@ export default function ManualPostModal({
 
           <label className="flex flex-col gap-1 text-sm font-medium text-ink">Date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal" /></label>
           <label className="flex flex-col gap-1 text-sm font-medium text-ink">
-            Time slot{" "}
-            <select value={slot} onChange={(event) => setSlot(event.target.value as typeof slot)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal"><option value="">Select slot</option><option value="morning">{localSlotLabel(labelDate, "morning")}</option><option value="afternoon">{localSlotLabel(labelDate, "afternoon")}</option><option value="evening">{localSlotLabel(labelDate, "evening")}</option></select>
+            Time (Toronto){" "}
+            <input type="time" value={exactTime} onChange={event => setExactTime(event.target.value)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal" />
           </label>
         </fieldset>
-        {postDraft && postDraft.channel !== "whatsapp" && postDraft.channel !== "instagram_story" && <fieldset disabled={locked || saving || !canEdit} className="mt-5 grid gap-3 rounded-xl border border-line p-4 disabled:opacity-75 md:grid-cols-2"><legend className="px-1 text-sm font-semibold text-ink">Optional platform details</legend><label className="flex flex-col gap-1 text-xs font-semibold text-muted">Hashtags<input value={postDraft.hashtags} onChange={(event) => updatePostDraft( { hashtags: event.target.value })} placeholder="community, event" className="rounded-lg border border-line px-3 py-2 font-normal text-ink" /></label></fieldset>}
+        {postDraft && postDraft.channel !== "whatsapp" && postDraft.channel !== "instagram_story" && <fieldset disabled={locked || saving || !canEdit} onChange={() => setDirty(true)} className="mt-5 grid gap-3 rounded-xl border border-line p-4 disabled:opacity-75 md:grid-cols-2"><legend className="px-1 text-sm font-semibold text-ink">Optional platform details</legend><label className="flex flex-col gap-1 text-xs font-semibold text-muted">Hashtags<input value={postDraft.hashtags} onChange={(event) => updatePostDraft( { hashtags: event.target.value })} placeholder="community, event" className="rounded-lg border border-line px-3 py-2 font-normal text-ink" /></label></fieldset>}
         {delivery &&
           canEdit &&
           onCopied &&
@@ -239,13 +306,16 @@ export default function ManualPostModal({
         <div className="mt-6 flex flex-wrap justify-between gap-2">
           <div>{delivery && canDelete && !locked && <button type="button" disabled={saving} onClick={remove} className="rounded-xl border border-red-300 px-4 py-2 text-sm font-semibold text-red-700">Delete post</button>}</div>
           <div className="flex gap-2">
+            {delivery?.approval_handoff?.status === "pending" && canPublish && !locked && <button type="button" disabled={saving || dirty} title={dirty ? "Save your changes before requesting revisions." : undefined} onClick={() => setRequestingRevisions(true)} className="rounded-xl border border-line px-4 py-2 text-sm font-semibold disabled:opacity-50">Request revisions</button>}
             {canEdit && !locked && (
               <>
-                <button type="button" disabled={saving} onClick={() => submit("draft")} className="rounded-xl border border-line px-4 py-2 text-sm font-semibold text-ink disabled:opacity-50">Save as Draft</button>
-                {canPublish && ( <button type="button" disabled={saving || !campaignCanSchedule} onClick={() => submit("scheduled")} className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                {delivery && delivery.status === "draft" && delivery.campaign_status === "active" && <button type="button" disabled={saving || dirty} onClick={() => handoff(false)} title={dirty ? "Save your changes before submitting." : undefined} className="rounded-xl border border-teal px-4 py-2 text-sm font-semibold text-teal disabled:opacity-50">Submit for approval</button>}
+                {!cancellationAction && <button type="button" disabled={saving} onClick={() => submit("draft")} className="rounded-xl border border-line px-4 py-2 text-sm font-semibold text-ink disabled:opacity-50">{planningPost ? "Save post" : "Save as Draft"}</button>}
+                {!planningPost && canPublish && cancellationAction !== "now" && ( <button type="button" disabled={saving || !campaignCanSchedule} onClick={() => submit("scheduled")} className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
                     { selectedChannel === "whatsapp" ? "Save & Approve as me" : "Save & Approve"}
                   </button>
                 )}
+                {!planningPost && canPublish && cancellationAction !== "schedule" && <button type="button" disabled={saving || !campaignCanSchedule} onClick={() => submit("now")} className="rounded-xl border border-teal px-4 py-2 text-sm font-semibold text-teal disabled:opacity-50">Approve and post now</button>}
               </>
             )}
           </div>
@@ -274,7 +344,7 @@ export default function ManualPostModal({
       {mediaPickerOpen && (
         <StorageMediaPicker
           context="social" selectedUrls={selectedMediaUrls} maximum={selectedChannel === "instagram_feed" ? 10 : 1} mediaKind={mediaKindFor(selectedChannel as SocialPostChannel)}
-          whatsappPoster={selectedChannel === "whatsapp"} instagramPortrait={selectedChannel === "instagram_feed"} instagramStory={selectedChannel === "instagram_story"} onChange={setSelectedMediaUrls} onClose={() => setMediaPickerOpen(false)}
+          whatsappPoster={selectedChannel === "whatsapp"} instagramPortrait={selectedChannel === "instagram_feed"} instagramStory={selectedChannel === "instagram_story"} onChange={urls => { setDirty(true); setSelectedMediaUrls(urls); }} onClose={() => setMediaPickerOpen(false)}
         />
       )}
     </div>

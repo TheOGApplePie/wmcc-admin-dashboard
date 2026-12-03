@@ -68,7 +68,7 @@ external legacy callers.
 | `mutate_event(text,jsonb,uuid)` | Keep | Event mutations: `actions/events.ts`. |
 | `mutate_schedule_internal(bigint,text,jsonb)` | Keep | Called by `mutate_event`. |
 | `open_current_social_campaign_review(bigint,text,jsonb)` | Keep | Called by `mutate_event`, `preserve_social_campaigns_before_event_delete`. |
-| `persist_schedule_campaign_proposals(uuid,integer,integer,jsonb,jsonb,date,uuid,timestamp with time zone,boolean)` | Keep | Campaign generation: `features/socialCampaigns/generation/runCampaignGeneration.ts`. |
+| `persist_schedule_campaign_proposals(uuid,integer,integer,jsonb,jsonb,date,uuid,timestamp with time zone,boolean)` | Revoke after rollout | Replaced by approved-policy generation. Migration 079 revokes execution after the dashboard and workers are deployed. |
 | `preserve_social_campaigns_before_event_delete()` | Keep | Bound trigger: `events.social_campaign_event_delete`. |
 | `recover_stuck_social_posts(timestamp with time zone)` | Keep | Worker recovery: `app/api/cron/_cronHandler.ts`. |
 | `release_whatsapp_account()` | Keep | Account unlinking: `actions/whatsapp.ts`. |

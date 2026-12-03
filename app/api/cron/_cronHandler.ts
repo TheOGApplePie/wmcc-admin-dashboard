@@ -34,7 +34,7 @@ async function notifyTerminalFailure(delivery: FailedDelivery, error: string) {
   if (notificationError) throw new Error(notificationError.message);
 }
 
-export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
+export async function runDeliveryCron(req: NextRequest, onlyPostId?: string): Promise<NextResponse> {
   return withCronLogging("delivery", async (log) => {
     if (!authorized(req)) {
       log.warn("unauthorized", {
@@ -47,12 +47,17 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ ok: true, summary: { bypassed: true } });
     }
     const supabase = createServiceClient();
+    let notificationFailures = 0;
+    const notifyFailure = async (delivery: FailedDelivery, error: string) => {
+      try { await notifyTerminalFailure(delivery, error); }
+      catch (notificationError) {
+        notificationFailures++;
+        log.error("delivery_notification_failed", { deliveryId: delivery.delivery_id, error: notificationError instanceof Error ? notificationError.message : String(notificationError) });
+      }
+    };
     const staleBefore = new Date(Date.now() - 30 * 60_000).toISOString();
-    const { data: recovered, error: recoveryError } = await supabase.rpc(
-      "recover_stuck_social_posts",
-      {
-        p_stale_before: staleBefore,
-      },
+    const { data: recovered, error: recoveryError } = onlyPostId ? { data: [], error: null } : await supabase.rpc(
+      "recover_stuck_social_posts", { p_stale_before: staleBefore },
     );
     if (recoveryError) {
       log.error("recovery_failed", { error: recoveryError.message });
@@ -63,7 +68,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
     }
     for (const delivery of recovered ?? []) {
       if (delivery.terminal) {
-        await notifyTerminalFailure(
+        await notifyFailure(
           {
             delivery_id: delivery.delivery_id,
             platform: delivery.platform,
@@ -73,10 +78,17 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
         );
       }
     }
-    const { data, error } = await supabase.rpc("claim_social_posts", {
-      // The database claims at most one due post per channel.
-      p_limit: 5,
-    });
+    const { data: unauthorized, error: holdError } = onlyPostId ? { data: [], error: null } : await supabase.rpc("hold_unauthorized_due_social_posts", { p_limit: 100 });
+    if (holdError) {
+      log.error("publisher_hold_failed", { error: holdError.message });
+      return NextResponse.json({ error: holdError.message }, { status: 500 });
+    }
+    for (const delivery of unauthorized ?? []) {
+      await notifyFailure(delivery, "The publishing administrator is no longer authorized or needs to reconnect WhatsApp.");
+    }
+    const { data, error } = onlyPostId
+      ? await supabase.rpc("claim_specific_social_post", { p_id: onlyPostId })
+      : await supabase.rpc("claim_social_posts", { p_limit: 5 });
     if (error) {
       log.error("claim_failed", { error: error.message });
       return NextResponse.json({ error: error.message }, { status: 500 });
@@ -99,7 +111,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
           log.error("reconciliation_hold_failed", { ...context, error: holdError.message });
           results.push({ id: delivery.delivery_id, ok: false, error: holdError.message });
         } else {
-          await notifyTerminalFailure(delivery, "The provider outcome is unknown. Confirm it before retrying.");
+          await notifyFailure(delivery, "The provider outcome is unknown. Confirm it before retrying.");
           results.push({ id: delivery.delivery_id, ok: false, error: "Provider outcome requires reconciliation." });
         }
         return;
@@ -156,7 +168,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
       if (terminalFailure) log.error("delivery_failed", context);
       else if (!result.success) log.warn("delivery_retry_pending", context);
       if (terminalFailure)
-        await notifyTerminalFailure(
+        await notifyFailure(
           delivery,
           result.error ?? "Unknown provider failure.",
         );
@@ -174,6 +186,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
     }));
     const summary = {
       recovered: recovered?.length ?? 0,
+      notificationFailures,
       claimed: results.length,
       sent: results.filter((result) => result.ok).length,
       pending: results.filter((result) => "pending" in result && result.pending)
@@ -190,6 +203,7 @@ export async function runDeliveryCron(req: NextRequest): Promise<NextResponse> {
     };
     log.summary(summary);
 
-    return NextResponse.json({ ok: summary.failed === 0, summary });
+    const ok = summary.failed === 0 && summary.notificationFailures === 0;
+    return NextResponse.json({ ok, summary }, { status: ok ? 200 : 503 });
   });
 }

@@ -15,6 +15,7 @@ export function ScheduleCard({
   onEdit,
   replacement,
   onSplit,
+  onCancelled,
   children, expanded, dateOpen, onDateEdit, onDateClose, otherEditorOpen,
 }: Readonly<{
   event: BaseEvent;
@@ -24,6 +25,7 @@ export function ScheduleCard({
   onEdit: () => void;
   replacement: boolean;
   onSplit: (date: string, remainingCount: number | null) => void;
+  onCancelled: (requestId: string) => void;
   children?: React.ReactNode;
   expanded: boolean;
   dateOpen: boolean;
@@ -35,14 +37,16 @@ export function ScheduleCard({
   const [removing, setRemoving] = useState(false);
   const [restore, setRestore] = useState(false);
   function remove() {
+    const requestId = crypto.randomUUID();
     void run(() =>
       removeEventSchedule({
         event_id: event.id,
         id: schedule.id,
         version: schedule.version,
         restore_original: restore,
-        request_id: crypto.randomUUID(),
+        request_id: requestId,
       }),
+      () => { setRemoving(false); if (!restore) onCancelled(requestId); },
     );
   }
   return (
@@ -98,6 +102,7 @@ export function ScheduleCard({
           run={run}
           onClose={onDateClose}
           onSplit={onSplit}
+          onCancelled={onCancelled}
         /></div>
       )}
       {removing && (

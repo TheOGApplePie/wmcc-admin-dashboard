@@ -33,6 +33,9 @@ export interface ScheduleDateRow
 export interface CalendarSchedule extends Schedule {
   events: BaseEvent;
 }
+type SocialCalendarSchedule = Pick<Schedule, "id" | "event_id" | "start_at" | "end_at" | "time_zone" | "recurrence_rule"> & {
+  events: Pick<BaseEvent, "title" | "publication_status">;
+};
 export function normalizeSchedule<T extends Pick<Schedule, "recurrence_rule" | "time_zone">>(schedule: T): T {
   const rule = schedule.recurrence_rule;
   if (!rule) return schedule;
@@ -109,6 +112,29 @@ export async function readScheduleDates(
         Date.parse(a.start_at) - Date.parse(b.start_at) ||
         a.id.localeCompare(b.id),
     );
+}
+
+/** Only the fields needed by event markers are read for the visible social-calendar range. */
+export async function readSocialCalendarEvents(supabase: SupabaseClient, from: string, through: string, eventId?: number) {
+  const schedules: SocialCalendarSchedule[] = [];
+  for (;;) {
+    let query = supabase.from("event_schedules")
+      .select("id,event_id,start_at,end_at,time_zone,recurrence_rule(frequency,interval,by_weekdays,by_month_day,by_set_position,until,count,exdates),events!inner(title,publication_status)")
+      .eq("cancelled", false).neq("events.publication_status", "archived")
+      .lt("start_at", through).or(`recurrence_rule_id.not.is.null,end_at.gt.${from}`)
+      .order("id").range(schedules.length, schedules.length + DATABASE_PAGE_SIZE - 1);
+    if (eventId !== undefined) query = query.eq("event_id", eventId);
+    const { data, error } = await query.returns<SocialCalendarSchedule[]>();
+    if (error) throw new Error(error.message);
+    if (!data?.length) break;
+    schedules.push(...data.map(normalizeSchedule));
+    if (data.length < DATABASE_PAGE_SIZE) break;
+  }
+  return schedules.flatMap(schedule => scheduleDates(schedule, { from, through })
+    .filter(date => !date.cancelled && Date.parse(date.end_at) > Date.parse(from) && Date.parse(date.start_at) < Date.parse(through))
+    .map(date => ({ id: `${schedule.id}:${date.original_key}`, eventId: schedule.event_id, title: schedule.events.title,
+      start: date.start_at, end: date.end_at, status: schedule.events.publication_status })))
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || a.id.localeCompare(b.id));
 }
 export interface ScheduleException {
   id: string;

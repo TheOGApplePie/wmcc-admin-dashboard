@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/utils/supabase/serviceRole";
-import { runCampaignGeneration } from "@/features/socialCampaigns/generation/runCampaignGeneration";
+import { runApprovedGeneration } from "@/features/socialCampaigns/generation/runApprovedGeneration";
 
 import { withCronLogging } from "../_logging";
 
@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
         .select("id")
         .eq("status", "active")
         .eq("generation_enabled", true)
+        .eq("needs_review", false)
         .or(`next_generation_at.is.null,next_generation_at.lte.${cutoff}`)
         .order("id")
         .limit(50);
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
       for (const campaign of campaigns ?? []) {
         summary.campaigns++;
         try {
-          const result = await runCampaignGeneration(supabase, campaign.id);
+          const result = await runApprovedGeneration(supabase, campaign.id);
           if (result.skipped) {
             summary.skipped++;
             log.warn("campaign_skipped", {
@@ -58,6 +59,6 @@ export async function GET(req: NextRequest) {
     }
     log.summary(summary);
 
-    return NextResponse.json({ ok: summary.failed === 0, summary });
+    return NextResponse.json({ ok: summary.failed === 0, summary }, { status: summary.failed ? 503 : 200 });
   });
 }

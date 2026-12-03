@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
         expiresAt: result.expiresAt,
       };
       log.summary(summary);
-      return NextResponse.json({ ok: !result.warning, summary });
+      return NextResponse.json({ ok: !result.warning, summary }, { status: result.warning ? 503 : 200 });
     } catch (error) {
       // Never log upstream payloads: refresh responses contain access tokens.
       log.error("instagram_health_failed", {

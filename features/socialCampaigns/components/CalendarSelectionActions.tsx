@@ -38,7 +38,8 @@ export default function CalendarSelectionActions({ posts, canEdit, canPublish, c
         throw new Error("Changes were saved, but refreshing failed. Reload this page before making more changes.");
       onRefreshed(refreshed.data.data);
       onClear();
-      toast.success(action === "approve" ? "Selected posts approved." : action === "draft" ? "Selected posts converted to drafts." : "Selected posts deleted.");
+      const adjusted = action === "approve" && result.data.data && "adjusted" in result.data.data ? Number(result.data.data.adjusted) : 0;
+      toast.success(action === "approve" ? adjusted ? `Selected posts approved; ${adjusted} moved to available times.` : "Selected posts approved." : action === "draft" ? "Selected posts converted to drafts." : "Selected posts deleted.");
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "Could not update selected posts.";
       setError(saved ? message : `${message} No posts were changed.`);
@@ -58,6 +59,7 @@ export default function CalendarSelectionActions({ posts, canEdit, canPublish, c
         <button type="button" className={buttonClass} disabled={working} onClick={onClear}>Clear</button>
       </div>
       {posts.length > 100 && <p className="mt-2 text-xs">Select up to 100 posts per action.</p>}
+      {posts.length <= 100 && <p className="mt-2 text-xs text-muted">Actions are available when every selected post has an eligible status and you have the required permissions.</p>}
       {error && <p role="alert" className="mt-2 text-sm text-coral">{error}</p>}
     </div>
   );

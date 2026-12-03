@@ -13,5 +13,5 @@ export default async function EventPage({ params }: Readonly<{ params: Promise<{
     readEventSchedules(supabase, detail.event.id),
     readScheduleExceptions(supabase, detail.event.id),
   ]);
-  return <EventManager event={detail.event} schedules={schedules} exceptions={exceptions} />;
+  return <EventManager event={detail.event} campaign={detail.campaign} schedules={schedules} exceptions={exceptions} />;
 }

@@ -8,8 +8,9 @@ export default function PostStatusBadge({ status, needsReview = false, className
 }>) {
   const attention = needsReview || ["proposed", "failed", "skipped"].includes(status);
   const color = status === "sent" ? "#16a34a"
+    : status === "cancelled" ? "#dc2626"
     : attention ? "#eab308"
-    : ["draft", "cancelled"].includes(status) ? "#9ca3af" : "#2563eb";
+    : status === "draft" ? "#9ca3af" : "#2563eb";
   const label = `${postStatusLabel(status)}${needsReview ? " · Needs attention" : ""}`;
   return (
     <span role="img" aria-label={label} title={label}

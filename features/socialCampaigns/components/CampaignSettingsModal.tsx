@@ -4,12 +4,13 @@ import { useCampaignEditorOptions } from "./useCampaignEditorOptions";
 import PlatformDefaultFields from "./PlatformDefaultFields";
 import CopyPostDetailsModal from "./CopyPostDetailsModal";
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { updateSocialCampaign } from "@/actions/socialCampaigns";
 import { UpdateCampaignZod } from "@/app/schemas/socialCampaigns";
+import { useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
+import { defaultForChannel } from "../lib/platformDefaults";
 import type {
-  CampaignStatus,
   SocialCampaign,
   SocialPostChannel,
   PlatformDefaults,
@@ -38,11 +39,23 @@ export default function CampaignSettingsForm({
   onPostsCopied: (posts: SocialCalendarPost[]) => void;
 }>) {
   const [form, setForm] = useState(campaign);
+  const [baseline, setBaseline] = useState(() => JSON.stringify(campaign));
   const router = useRouter();
   const [copyPlatform, setCopyPlatform] = useState<keyof PlatformDefaults | null>(null);
   const [defaultsReady, setDefaultsReady] = useState(Object.keys(campaign.platform_defaults ?? {}).length > 0);
-  const changeDefaults = useCallback((value: PlatformDefaults) => setForm(current => ({...current,platform_defaults:value})), []);
+  const changeDefaults = useCallback((value: PlatformDefaults, initialized?: boolean) => {
+    setForm(current => ({...current,platform_defaults:value}));
+    if (initialized) setBaseline(current => JSON.stringify({ ...JSON.parse(current), platform_defaults: value }));
+  }, []);
   const [saving, setSaving] = useState(false);
+  const register = useNavigationGuard()?.register;
+  const dirty = JSON.stringify(form) !== baseline;
+  const editable = canEdit && campaign.status !== "archived" && !(campaign.social_campaign_approval_handoffs?.status === "pending" && !canPublish);
+  const mayChangePolicy = campaign.social_campaign_approval_handoffs?.status !== "pending" && (campaign.status !== "active" || canPublish);
+  useEffect(() => {
+    register?.("campaign-settings", { dirty, busy: saving, discard: () => {} });
+    return () => register?.("campaign-settings", null);
+  }, [register, dirty, saving]);
   const { options, load } = useCampaignEditorOptions(campaign.id);
   const availableEvents = options?.events ?? (campaign.events && campaign.event_id ? [{
     id: campaign.event_id, title: campaign.events.title, publication_status: campaign.events.publication_status,
@@ -79,6 +92,7 @@ export default function CampaignSettingsForm({
       setSaving(false);
       if (result?.data?.error) return toast.error(result.data.error);
       if (!result?.data?.data) return toast.error(result?.serverError || "Could not save settings. Reload if another administrator changed this campaign.");
+      setBaseline(JSON.stringify(result.data.data));
       setForm(result.data.data);
       onSaved(result.data.data);
       toast.success("Campaign settings updated.");
@@ -106,7 +120,7 @@ export default function CampaignSettingsForm({
         </p>
       </div>
       <fieldset
-        disabled={!canEdit || saving}
+        disabled={!editable || saving}
         className="grid gap-4 disabled:opacity-75 md:grid-cols-2"
       >
         <label className="flex flex-col gap-1 text-sm font-medium text-ink md:col-span-2">
@@ -132,6 +146,7 @@ export default function CampaignSettingsForm({
           Linked event
           <select
             onFocus={() => { if (canEdit) void load(); }}
+            disabled={!mayChangePolicy}
             value={form.event_id ?? ""}
             onChange={(event) =>
               setForm({
@@ -160,6 +175,7 @@ export default function CampaignSettingsForm({
           <input
             type="date"
             value={form.starts_on ?? ""}
+            disabled={Boolean(form.event_id)}
             onChange={(event) =>
               setForm({ ...form, starts_on: event.target.value || null })
             }
@@ -171,6 +187,7 @@ export default function CampaignSettingsForm({
           <input
             type="date"
             value={form.ends_on ?? ""}
+            disabled={Boolean(form.event_id)}
             onChange={(event) =>
               setForm({ ...form, ends_on: event.target.value || null })
             }
@@ -180,11 +197,8 @@ export default function CampaignSettingsForm({
         <label className="flex flex-col gap-1 text-sm font-medium text-ink">
           Status
           <select
-            disabled={!canPublish}
+            disabled
             value={form.status}
-            onChange={(event) =>
-              setForm({ ...form, status: event.target.value as CampaignStatus })
-            }
             className="rounded-xl border border-line bg-white px-3 py-2 font-normal"
           >
             <option value="draft">Draft</option>
@@ -200,6 +214,7 @@ export default function CampaignSettingsForm({
             </option>
             <option value="paused">Paused</option>
             <option value="completed">Completed</option>
+            <option value="archived">Archived</option>
           </select>
         </label>
         <label className="flex flex-col gap-1 text-sm font-medium text-ink">
@@ -226,7 +241,7 @@ export default function CampaignSettingsForm({
             ))}
           </select>
         </label>
-        <fieldset className="md:col-span-2">
+        <fieldset disabled={!mayChangePolicy} className="md:col-span-2 disabled:opacity-60">
           <legend className="mb-2 text-sm font-medium text-ink">
             Default platforms
           </legend>
@@ -243,19 +258,21 @@ export default function CampaignSettingsForm({
             ))}
           </div>
         </fieldset>
-        {canEdit && <PlatformDefaultFields value={form.platform_defaults} eventId={form.event_id} channels={form.default_channels} onChange={changeDefaults} onReady={setDefaultsReady} onCopy={setCopyPlatform} />}
+        {editable && mayChangePolicy ? <fieldset className="md:col-span-2"><PlatformDefaultFields value={form.platform_defaults} eventId={form.event_id} channels={form.default_channels} onChange={changeDefaults} onReady={setDefaultsReady} onCopy={setCopyPlatform} /></fieldset> : <div className="space-y-2 md:col-span-2"><h3 className="font-semibold">Platform defaults</h3>{form.default_channels.length ? form.default_channels.map(channel => { const content = defaultForChannel(form.platform_defaults ?? {}, channel); return <div key={channel} className="rounded-lg border border-line p-3 text-sm"><p className="font-semibold">{CHANNELS.find(item => item.value === channel)?.label}</p><p className="mt-1 whitespace-pre-wrap text-muted">{content?.message || "No message"}</p><p className="mt-1 text-xs text-muted">{content?.poster ? "Media selected" : "No media selected"}</p></div>; }) : <p className="text-sm text-muted">No default platforms selected.</p>}</div>}
       </fieldset>
+      {editable && !mayChangePolicy && <p className="mt-3 text-xs text-amber-800">{campaign.social_campaign_approval_handoffs?.status === "pending" ? "Request revisions before changing the event, platforms, or defaults." : "Publishing permission is required to change active campaign platforms or defaults."}</p>}
+      {editable && (!form.name.trim() || (mayChangePolicy && !defaultsReady)) && <p role="status" className="mt-3 text-xs text-muted">{!form.name.trim() ? "Add a campaign name before saving." : "Wait for the platform defaults to load before saving."}</p>}
       <div className="mt-6 flex items-center justify-between gap-2">
-        {!canEdit && (
+        {!editable && (
           <p className="text-xs text-muted">
-            You have read-only access to campaign settings.
+            {campaign.status === "archived" ? "Archived campaigns are read-only." : campaign.social_campaign_approval_handoffs?.status === "pending" ? "A publisher must request revisions before you can edit this submitted campaign." : "You have read-only access to campaign settings."}
           </p>
         )}
         <div className="ml-auto">
-          {canEdit && (
+          {editable && (
             <button
               type="button"
-              disabled={saving || !defaultsReady || !form.name.trim()}
+              disabled={saving || (mayChangePolicy && !defaultsReady) || !form.name.trim()}
               onClick={save}
               className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
@@ -265,8 +282,8 @@ export default function CampaignSettingsForm({
         </div>
       </div>
       {copyPlatform && form.platform_defaults?.[copyPlatform] && <CopyPostDetailsModal
-        source={{campaign_id:form.id,post_title:`${copyPlatform} defaults`,channel:copyPlatform === "instagram" ? "instagram_feed" : copyPlatform === "whatsapp" ? "whatsapp" : "tiktok_reel"}}
-        platform={copyPlatform} canPublish={canPublish}
+        source={{campaign_id:form.id,post_title:`${copyPlatform} defaults`,channel:copyPlatform === "instagram" ? "instagram_feed" : copyPlatform === "tiktok" ? "tiktok_reel" : copyPlatform}}
+        platform={copyPlatform.startsWith("instagram") ? "instagram" : copyPlatform.startsWith("tiktok") ? "tiktok" : "whatsapp"} canPublish={canPublish}
         details={{caption:form.platform_defaults[copyPlatform]!.message,media_items:form.platform_defaults[copyPlatform]!.poster ? [form.platform_defaults[copyPlatform]!.poster!] : [],hashtags:[]}}
         onClose={() => setCopyPlatform(null)} onCopied={posts => {onPostsCopied(posts); setCopyPlatform(null); router.refresh(); toast.success("Content copied. Posts require approval.");}} />}
     </section>

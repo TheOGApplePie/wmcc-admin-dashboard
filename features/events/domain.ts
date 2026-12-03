@@ -179,8 +179,7 @@ export function resolvePoster(
     : { poster_url: event.poster_url, poster_alt: event.poster_alt };
 }
 
-/** Validate a schedule without materializing its recurrence. */
-export function validateSchedule(
+/** Validate a schedule without materializing its recurrence. */export function validateSchedule(
   schedule: Pick<
     Schedule,
     "start_at" | "end_at" | "time_zone" | "recurrence_rule"
@@ -195,8 +194,8 @@ export function validateSchedule(
   if (end.epochMilliseconds <= start.epochMilliseconds)
     throw new Error("End must be after start.");
   if (!schedule.recurrence_rule) return;
-  if (Boolean(schedule.recurrence_rule.count) === Boolean(schedule.recurrence_rule.until))
-    throw new Error("Choose a count or end date.");
+  if (schedule.recurrence_rule.count && schedule.recurrence_rule.until)
+    throw new Error("Choose a count or end date, not both.");
   if (schedule.recurrence_rule.count && (schedule.recurrence_rule.count < 1 || schedule.recurrence_rule.count > MAX_SCHEDULE_OCCURRENCES))
     throw new Error("Use between 1 and 5,000 occurrences.");
   const anchor = new Date(`${start.toPlainDateTime()}Z`);
@@ -205,7 +204,7 @@ export function validateSchedule(
   );
   if (rule.after(anchor, true)?.getTime() !== anchor.getTime())
     throw new Error("The first date must match the recurrence pattern.");
-  if (rule.after(new Date(anchor.getTime() + MAX_SCHEDULE_SPAN_DAYS * MILLISECONDS_PER_DAY), false))
+  if ((schedule.recurrence_rule.count || schedule.recurrence_rule.until) && rule.after(new Date(anchor.getTime() + MAX_SCHEDULE_SPAN_DAYS * MILLISECONDS_PER_DAY), false))
     throw new Error("Schedules may span at most ten years.");
 }
 export function scheduleDateIndex(schedule: Schedule, date: string): number {
