@@ -2,46 +2,67 @@
 
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useOptimistic, useRef, useState, useTransition } from "react";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
 import type { Announcement } from "@/app/schemas/announcement";
-import { reorderAnnouncements } from "../actions";
+import { readAnnouncementRefreshToken, reorderAnnouncements } from "../actions";
 import { isExpired } from "../announcementUtils";
 import { useCan } from "@/store/hooks";
 import CarouselPreview from "./CarouselPreview";
 import PreviewHeader from "./PreviewHeader";
 import AnnouncementTabs, { type AnnouncementTab } from "./AnnouncementTabs";
 import InspectorPanel from "./InspectorPanel";
+import { useAnnouncementModal } from "../modalContext";
 
 interface AnnouncementsClientProps {
   currentAnnouncements: Announcement[];
+  initialTab: AnnouncementTab;
+  refreshToken: string;
   expiredAnnouncements: Announcement[];
   scheduledAnnouncements: Announcement[];
+  reviewAnnouncements: Announcement[];
 }
 
 export default function AnnouncementsClient({
-  currentAnnouncements,
+  currentAnnouncements, initialTab, refreshToken,
   expiredAnnouncements,
-  scheduledAnnouncements,
+  scheduledAnnouncements, reviewAnnouncements,
 }: Readonly<AnnouncementsClientProps>) {
   const [reordering, setReordering] = useState(false);
   const reorderingRef = useRef(false);
   const canEdit = useCan("announcements.edit");
   const router = useRouter();
+  const { modal } = useAnnouncementModal();
+  const modalOpen = modal.type !== "NONE";
+  const [refreshing, startRefresh] = useTransition();
   useEffect(() => {
-    const timer = setInterval(() => router.refresh(), 30_000);
-    return () => clearInterval(timer);
-  }, [router]);
-  const [liveItems, setLiveItems] = useState(currentAnnouncements);
-  const [selected, setSelected] = useState<Announcement | null>(
-    currentAnnouncements[0] ?? null,
-  );
+    if (modalOpen || reordering || refreshing) return;
+    let disposed = false;
+    let pending = false;
+    const timer = setInterval(async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const latest = await readAnnouncementRefreshToken();
+        if (latest === null) clearInterval(timer);
+        if (!disposed && latest !== null && latest !== refreshToken) startRefresh(() => router.refresh());
+      } catch {
+        // Retry at the next freshness check after a temporary failure.
+      } finally {
+        pending = false;
+      }
+    }, 30_000);
+    return () => { disposed = true; clearInterval(timer); };
+  }, [router, modalOpen, reordering, refreshing, refreshToken]);
+  const [liveItems, setLiveItems] = useOptimistic(currentAnnouncements);
+  const [, startReorder] = useTransition();
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [isMobile, setIsMobile] = useState(false);
-  const [tab, setTab] = useState<AnnouncementTab>("live");
+  const [tab, setTab] = useState<AnnouncementTab>(initialTab);
 
   const handleDragEnd = useCallback(
-    async (event: DragEndEvent) => {
+    (event: DragEndEvent) => {
       if (!canEdit || reorderingRef.current) return;
       const { active, over } = event;
       if (!over || active.id === over.id) return;
@@ -49,19 +70,19 @@ export default function AnnouncementsClient({
       const newIndex = liveItems.findIndex((a) => a.id === over.id);
       if (oldIndex < 0 || newIndex < 0) return;
       const reordered = arrayMove(liveItems, oldIndex, newIndex);
-      setLiveItems(reordered);
       reorderingRef.current = true;
       setReordering(true);
-      try {
-        const result = await reorderAnnouncements({
-          ids: reordered.map((a) => a.id),
-        });
+      startReorder(async () => {
+        setLiveItems(reordered);
+        try {
+          const result = await reorderAnnouncements({
+            ids: reordered.map((a) => a.id),
+      });
         if (!result?.data?.success && !result?.data?.error)
           throw new Error("Unable to save announcement order.");
         if (result.data?.error) throw new Error(result.data.error);
         toast.success("Announcement order saved.");
       } catch (error) {
-        setLiveItems(liveItems);
         toast.error(
           error instanceof Error
             ? error.message
@@ -72,20 +93,24 @@ export default function AnnouncementsClient({
         reorderingRef.current = false;
         setReordering(false);
       }
+      });
     },
-    [canEdit, liveItems, router],
+    [canEdit, liveItems, router, setLiveItems],
   );
 
   const itemsByTab = {
     live: liveItems,
     scheduled: scheduledAnnouncements,
     expired: expiredAnnouncements,
+    review: reviewAnnouncements,
   };
   function handleTabChange(newTab: AnnouncementTab) {
     setTab(newTab);
-    setSelected(itemsByTab[newTab][0] ?? null);
+    setSelectedId(null);
   }
 
+  const selected = itemsByTab[tab].find(item => item.id === selectedId) ?? itemsByTab[tab][0] ?? null;
+  const select = (item: Announcement | null) => setSelectedId(item?.id ?? null);
   const isSelectedExpired = selected ? isExpired(selected) : false;
   // Scheduled and expired items still preview, but arrows/dots
   // only make sense for the live rotation.
@@ -108,7 +133,7 @@ export default function AnnouncementsClient({
           announcements={previewItems}
           selected={selected}
           isMobile={isMobile}
-          onNavigate={setSelected}
+          onNavigate={select}
         />
 
         {reordering && (
@@ -122,7 +147,7 @@ export default function AnnouncementsClient({
           selected={selected}
           canEdit={canEdit && !reordering}
           onTabChange={handleTabChange}
-          onSelect={setSelected}
+          onSelect={select}
           onDragEnd={handleDragEnd}
         />
       </div>

@@ -1,7 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { assertResponse } from "../lib/formUtilities";
 import type { ActionResponse } from "../lib/formUtilities";
@@ -9,10 +8,8 @@ import type { ActionResponse } from "../lib/formUtilities";
 type Task = () => Promise<ActionResponse>;
 
 export function useEventMutation() {
-  const router = useRouter();
   const lock = useRef(false);
   const [working, setWorking] = useState(false);
-  const [refreshing, startRefresh] = useTransition();
   const [error, setError] = useState("");
   async function run(task: Task, after?: () => void) {
     if (lock.current) return;
@@ -23,7 +20,6 @@ export function useEventMutation() {
       assertResponse(await task());
       toast.success("Changes saved.");
       after?.();
-      startRefresh(() => router.refresh());
     } catch (error) {
       setError(
         error instanceof Error
@@ -35,5 +31,5 @@ export function useEventMutation() {
       setWorking(false);
     }
   }
-  return { run, busy: working || refreshing, error };
+  return { run, busy: working, error };
 }

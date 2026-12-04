@@ -1,81 +1,90 @@
 "use client";
 import styles from "@/features/socialCampaigns/components/CampaignLayout.module.css";
 
-import Link from "next/link";
-import { useMemo, useState } from "react";
+import { GuardedLink as Link, useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
+import { useRouter } from "next/navigation";
+import { getSocialCalendarPosts } from "@/actions/socialCampaigns";
+import { useEffect, useState } from "react";
 import type {
-  AdminUserOption,
-  CampaignEventOption,
+  CampaignStatus,
   SocialCalendarPost,
-  SocialCampaign,
+  SocialCampaignSummary,
 } from "@/app/schemas/socialCampaigns";
-import SocialPostsCalendar, {
-  CHANNEL_LABEL,
-  SLOT_LABEL,
-} from "./SocialPostsCalendar";
+import SocialPostsCalendar, { CHANNEL_LABEL } from "./SocialPostsCalendar";
+import { formatPostTime } from "../scheduling/slots";
+import { useCampaignEditorOptions } from "./useCampaignEditorOptions";
 import { CampaignForm } from "./CampaignForm";
+import CampaignCreationDialog from "./CampaignCreationDialog";
 import ManualPostModal from "./ManualPostModal";
+import PostStatusBadge from "./PostStatusBadge";
+import WhatsAppAccountButton from "./WhatsAppAccountButton";
+
 
 export default function CampaignsClient({
-  initialCampaigns,
+  initialCampaigns, statusFilter, page, total,
   calendarDeliveries,
-  events,
-  adminUsers,
   canEdit,
   canPublish,
   canDelete,
 }: Readonly<{
-  initialCampaigns: SocialCampaign[];
+  initialCampaigns: SocialCampaignSummary[];
+  statusFilter: CampaignStatus | "current" | "all"; page: number; total: number;
   calendarDeliveries: SocialCalendarPost[];
-  events: CampaignEventOption[];
-  adminUsers: AdminUserOption[];
   canEdit: boolean;
   canPublish: boolean;
   canDelete: boolean;
 }>) {
   const [campaigns, setCampaigns] = useState(initialCampaigns);
+  const [calendarRefresh, setCalendarRefresh] = useState(0);
   const [deliveries, setDeliveries] = useState(calendarDeliveries);
+  const router = useRouter();
+  const [campaignsCollapsed, setCampaignsCollapsed] = useState(false);
+  const { options, load } = useCampaignEditorOptions();
   const [creating, setCreating] = useState(false);
+  const guard = useNavigationGuard();
+  const closeCreation = () => { if (guard) guard.request(() => setCreating(false), ["social-campaign-plan", "social-post-editor"]); else setCreating(false); };
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(
     null,
   );
-  const [editDeliveryId, setEditDeliveryId] = useState<string | null>(null);
+  // The selected DTO can come from the calendar, independently of the sidebar page.
+  const [editingDelivery, setEditingDelivery] = useState<SocialCalendarPost | null>(null);
   const [manualPostSeed, setManualPostSeed] = useState<{
     campaignId: string | null;
     date: string | null;
   } | null>(null);
-  const sortedCampaigns = useMemo(
-    () =>
-      [...campaigns].sort(
-        (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
-      ),
-    [campaigns],
-  );
-  const selectedDeliveries = useMemo(
-    () =>
-      deliveries
-        .filter((delivery) => delivery.campaign_id === selectedCampaignId)
-        .sort((a, b) =>
-          `${a.scheduled_date ?? "9999"}-${a.time_slot ?? ""}`.localeCompare(
-            `${b.scheduled_date ?? "9999"}-${b.time_slot ?? ""}`,
-          ),
-        ),
-    [deliveries, selectedCampaignId],
-  );
-  const editingDelivery =
-    deliveries.find((delivery) => delivery.id === editDeliveryId) ?? null;
-  const updateDelivery = (updated: SocialCalendarPost) =>
-    setDeliveries((current) =>
-      current.map((item) => (item.id === updated.id ? updated : item)),
-    );
-  const removeDelivery = (id: string) =>
+  const [selectedDeliveries, setSelectedDeliveries] = useState<SocialCalendarPost[]>([]);
+  const [postPage, setPostPage] = useState(1);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
+  const [postsError, setPostsError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!selectedCampaignId) return;
+    let cancelled = false;
+    getSocialCalendarPosts({ campaignId: selectedCampaignId, page: postPage }).then(result => {
+      if (cancelled) return;
+      if (!result?.data?.data || result.data.error) { setPostsError(result?.data?.error || "Could not load posts."); return; }
+      setPostsError(null); setSelectedDeliveries(result.data.data);
+      setHasMorePosts("hasMore" in result.data && Boolean(result.data.hasMore));
+    }).catch(() => { if (!cancelled) setPostsError("Could not load posts."); });
+    return () => { cancelled = true; };
+  }, [selectedCampaignId, postPage, deliveries]);
+  const updateDelivery = (updated: SocialCalendarPost) => {
+    setDeliveries((current) => current.some((item) => item.id === updated.id)
+      ? current.map((item) => item.id === updated.id ? updated : item)
+      : [...current, updated]);
+    setSelectedDeliveries((current) => current.map((item) => item.id === updated.id ? updated : item));
+    setEditingDelivery((current) => current?.id === updated.id ? updated : current);
+  };
+  const removeDelivery = (id: string) => {
     setDeliveries((current) => current.filter((item) => item.id !== id));
+    setSelectedDeliveries((current) => current.filter((item) => item.id !== id));
+    setEditingDelivery((current) => current?.id === id ? null : current);
+  };
 
   return (
     <div className={`${styles.page} bg-canvas p-6`}>
       <div className={`${styles.container} mx-auto flex flex-col gap-5`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="flex flex-wrap items-center gap-2">
             {selectedCampaignId && (
               <button
                 type="button"
@@ -86,7 +95,8 @@ export default function CampaignsClient({
               </button>
             )}
           </div>
-          <div className="flex gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <WhatsAppAccountButton canPair={canPublish} />
             {canEdit && (
               <>
                 <button
@@ -103,38 +113,60 @@ export default function CampaignsClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCreating(true)}
+                  onClick={() => { setCreating(true); void load(); }}
                   className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white"
                 >
                   New campaign
                 </button>
               </>
             )}
+            <button
+              type="button"
+              aria-expanded={!campaignsCollapsed}
+              aria-controls="campaigns-sidebar"
+              onClick={() => setCampaignsCollapsed((collapsed) => !collapsed)}
+              className="rounded-xl border border-line bg-surface px-3 py-2 text-xs font-semibold text-muted"
+            >
+              {campaignsCollapsed ? "Show campaigns" : "Hide campaigns"}
+            </button>
           </div>
         </div>
-        {creating && (
+        {creating && canEdit && <CampaignCreationDialog onClose={closeCreation}>
+        {!options ? <div className="p-6" role="status">
+          <h2 id="campaign-creation-title" className="text-lg font-semibold">New campaign</h2>
+          <p className="mt-2 text-sm text-muted">Loading campaign options…</p>
+          <div className="mt-4 flex gap-3"><button type="button" className="underline" onClick={() => void load()}>Retry</button>
+          <button type="button" className="underline" onClick={closeCreation}>Cancel</button></div>
+        </div> : (
           <CampaignForm
-            events={events}
-            adminUsers={adminUsers}
+            events={options.events}
+            adminUsers={options.adminUsers}
+            canPublish={canPublish}
             onCancel={() => setCreating(false)}
             onCreated={(campaign) => {
               setCampaigns((current) => [campaign, ...current]);
+              if (statusFilter !== "all" && statusFilter !== "current" && statusFilter !== campaign.status) router.push("?status=all&page=1");
+              else router.refresh();
+              setSelectedCampaignId(null);
               setCreating(false);
             }}
           />
-        )}
+        )}</CampaignCreationDialog>}
         <div className="flex flex-col items-start gap-5 xl:flex-row">
           <SocialPostsCalendar
-            deliveries={deliveries}
+            deliveries={deliveries} refreshKey={calendarRefresh}
+            campaignStatus={statusFilter}
             campaignId={selectedCampaignId}
+            linkedEventId={campaigns.find(campaign => campaign.id === selectedCampaignId)?.event_id ?? null}
             canEdit={canEdit}
             canPublish={canPublish}
             canDelete={canDelete}
             onUpdated={updateDelivery}
+            onCopied={setDeliveries}
             onDeleted={removeDelivery}
             editingDelivery={editingDelivery}
-            onEditDelivery={(delivery) => setEditDeliveryId(delivery.id)}
-            onCloseEditor={() => setEditDeliveryId(null)}
+            onEditDelivery={setEditingDelivery}
+            onCloseEditor={() => setEditingDelivery(null)}
             onDateSelect={
               canEdit
                 ? (date) =>
@@ -142,12 +174,33 @@ export default function CampaignsClient({
                 : undefined
             }
           />
-          <aside className={`${styles.sidebar} w-full shrink-0 space-y-3 xl:sticky xl:top-18.25 xl:w-96 xl:overflow-y-auto`}>
+          <aside id="campaigns-sidebar" aria-label="Campaigns" hidden={campaignsCollapsed} className={`${styles.sidebar} w-full shrink-0 space-y-3 xl:sticky xl:top-18.25 xl:w-96 xl:overflow-y-auto`}>
             <div className="flex items-center justify-between px-1">
               <h2 className="font-semibold text-ink">Campaigns</h2>
               <span className="text-xs text-muted">Newest first</span>
             </div>
-            {sortedCampaigns.map((campaign) => {
+            <label className="block px-1 text-xs font-semibold text-ink">
+              Campaign status
+              <select
+                value={statusFilter}
+                onChange={(event) => {
+                  router.push(`?status=${event.target.value}&page=1`);
+                }}
+                className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm font-normal"
+              >
+                <option value="current">Current (non-archived)</option>
+                <option value="active">Active</option>
+                <option value="draft">Draft</option>
+                <option value="paused">Paused</option>
+                <option value="completed">Completed</option>
+                <option value="archived">Archived</option>
+                <option value="all">No status filter</option>
+              </select>
+            </label>
+            {campaigns.length === 0 && (
+              <p className="px-1 py-4 text-sm text-muted">No campaigns match this filter.</p>
+            )}
+            {campaigns.map((campaign) => {
               const selected = campaign.id === selectedCampaignId;
               return (
                 <article
@@ -164,7 +217,7 @@ export default function CampaignsClient({
                       </p>
                     </div>
                     <span className="rounded-full bg-teal-soft px-2 py-1 text-micro font-semibold uppercase text-teal-dark">
-                      {campaign.status}
+                      {campaign.social_campaign_approval_handoffs?.status === "pending" ? "Awaiting approval" : campaign.social_campaign_approval_handoffs?.status === "revisions_requested" ? "Revisions requested" : campaign.status}
                     </span>
                   </div>
                   <div className="mt-3 flex items-center justify-between">
@@ -198,7 +251,7 @@ export default function CampaignsClient({
                       <button
                         type="button"
                         onClick={() =>
-                          setSelectedCampaignId(selected ? null : campaign.id)
+                          { setSelectedDeliveries([]); setPostsError(null); setPostPage(1); setSelectedCampaignId(selected ? null : campaign.id); }
                         }
                         className="rounded-lg bg-ink px-2.5 py-1.5 text-xs font-semibold text-white"
                       >
@@ -212,11 +265,16 @@ export default function CampaignsClient({
                         Social posts
                       </p>
                       <div className="space-y-2">
+                        {postsError && <p role="alert">{postsError}</p>}
+                        <nav aria-label="Campaign post pages" className="flex justify-between text-xs">
+                          <button disabled={postPage === 1} onClick={() => { setSelectedDeliveries([]); setPostPage(value => value - 1); }}>Previous</button>
+                          <button disabled={!hasMorePosts} onClick={() => { setSelectedDeliveries([]); setPostPage(value => value + 1); }}>Next</button>
+                        </nav>
                         {selectedDeliveries.map((delivery) => (
                           <button
                             type="button"
                             key={delivery.id}
-                            onClick={() => setEditDeliveryId(delivery.id)}
+                            onClick={() => setEditingDelivery(delivery)}
                             disabled={!canEdit && !canDelete}
                             className="block w-full rounded-xl bg-canvas p-3 text-left transition hover:ring-1 hover:ring-teal disabled:cursor-default disabled:hover:ring-0"
                           >
@@ -227,17 +285,13 @@ export default function CampaignsClient({
                               >
                                 {CHANNEL_LABEL[delivery.channel]}
                               </span>
-                              <span className="text-micro font-semibold uppercase text-muted">
-                                {delivery.status}
-                              </span>
+                              <PostStatusBadge status={delivery.status} needsReview={delivery.needs_review} />
                             </span>
                             <span className="block mt-2 line-clamp-1 text-xs font-semibold text-ink">
                               {delivery.post_title}
                             </span>
                             <span className="block mt-1 text-xs text-muted">
-                              {delivery.scheduled_date && delivery.time_slot
-                                ? `${delivery.scheduled_date} · ${SLOT_LABEL[delivery.time_slot]}`
-                                : "Unscheduled draft"}
+                              {formatPostTime(delivery)}
                             </span>
                           </button>
                         ))}
@@ -252,6 +306,10 @@ export default function CampaignsClient({
                 </article>
               );
             })}
+            <nav aria-label="Campaign pages" className="flex justify-between text-sm">
+              {page > 1 ? <Link href={`?status=${statusFilter}&page=${page - 1}`}>Previous</Link> : <span />}
+              {page * 30 < total && <Link href={`?status=${statusFilter}&page=${page + 1}`}>Next</Link>}
+            </nav>
           </aside>
         </div>
         {manualPostSeed && (
@@ -261,7 +319,7 @@ export default function CampaignsClient({
             initialDate={manualPostSeed.date}
             canPublish={canPublish}
             onClose={() => setManualPostSeed(null)}
-            onCreated={setDeliveries}
+            onCreated={(posts) => { setDeliveries(posts); setCalendarRefresh(value => value + 1); }}
           />
         )}
       </div>

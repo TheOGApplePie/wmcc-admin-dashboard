@@ -6,7 +6,6 @@ import {
   EVENT_FIELD_LIMITS,
 } from "./constants";
 import { z } from "zod";
-import { validateSchedule } from "./domain";
 const https = z
   .url()
   .refine((value) => URL.canParse(value) && new URL(value).protocol === "https:", "Use an HTTPS URL.");
@@ -73,6 +72,36 @@ export const baseFields = z
         message: "Provide the link and its caption together.",
       });
   });
+// Authoring snapshots retain unfinished values; publication uses baseFields.
+export const draftEventFields = z.object({
+  title: z.string().max(EVENT_FIELD_LIMITS.titleMax),
+  description: z.string().max(EVENT_FIELD_LIMITS.descriptionMax),
+  location: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  navigation_slug: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  poster_url: z.string().max(2048).nullable(),
+  poster_alt: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  cognito_form_id: z.string().max(100).nullable(),
+  call_to_action_link: z.string().max(2048).nullable(),
+  call_to_action_caption: z.string().max(EVENT_FIELD_LIMITS.ctaCaptionMax).nullable(),
+  gallery_url: z.string().max(2048).nullable(),
+});
+export const publicationEventFields = baseFields.superRefine((data, ctx) => {
+  if (!data.poster_url) ctx.addIssue({ code: "custom", path: ["poster_url"], message: "Choose a poster." });
+});
+// Preserve incomplete inputs as strings; normalized schedule rows use
+// scheduleFields and validateSchedule only after the editor is complete.
+export const scheduleAuthoringFields = z.object({
+  label: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  start: z.string().max(32), end: z.string().max(32),
+  frequency: z.enum(["once", "daily", "weekly", "monthly"]),
+  interval: z.string().max(4), monthly_mode: z.enum(["date", "weekday"]),
+  month_day: z.string().max(4),
+  weekdays: z.array(z.enum(["su", "mo", "tu", "we", "th", "fr", "sa"])).max(7),
+  positions: z.array(z.union([z.literal(-2), z.literal(-1), z.literal(1), z.literal(2), z.literal(3), z.literal(4)])).max(6),
+  termination: z.enum(["count", "until", "never"]), count: z.string().max(5), until: z.string().max(16),
+  location: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+  poster_url: z.string().max(2048).nullable(), poster_alt: z.string().max(EVENT_FIELD_LIMITS.shortTextMax),
+});
 export const ruleSchema = z.object({
   frequency: z.enum(["daily", "weekly", "monthly"]),
   interval: z.number().int().min(1).max(MAX_RECURRENCE_INTERVAL).nullable(),
@@ -144,16 +173,17 @@ export const scheduleFields = z
         message: "Describe the override poster.",
       });
     validateRuleShape(data.recurrence_rule, ctx);
-    try {
-      validateSchedule(data);
-    } catch (error) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["recurrence_rule"],
-        message: error instanceof Error ? error.message : "Invalid schedule.",
-      });
-    }
+    if (Date.parse(data.end_at) <= Date.parse(data.start_at))
+      ctx.addIssue({ code: "custom", path: ["end_at"], message: "End must be after start." });
   });
+export const saveEventAuthoringSchema = z.object({
+  event_id: z.number().int().positive().optional(),
+  version: z.number().int().positive().optional(),
+  request_id: z.uuid(),
+  publish: z.boolean(),
+  fields: draftEventFields,
+  schedules: z.array(scheduleAuthoringFields).max(20),
+});
 export const saveEventSchema = z.object({
   id: z.number().int().positive().optional(),
   version: z.number().int().optional(),
@@ -167,6 +197,8 @@ export const saveScheduleSchema = z.object({
   request_id: z.uuid(),
   fields: scheduleFields,
   split_from: z.iso.date().optional(),
+  reduction_choice: z.enum(["delete", "draft"]).optional(),
+  reduction_expected: z.number().int().nonnegative().optional(),
 });
 export const versionedEventSchema = z.object({
   event_id: z.number().int().positive(),

@@ -1,38 +1,17 @@
-import { notFound } from "next/navigation";
 import { createClient } from "@/utils/supabase/server";
-import { requireViewerPermission } from "@/features/access/server";
-import {
-  readEventDetail,
-  readScheduleExceptions,
-} from "@/features/events/server";
+import { readEventWorkspace } from "@/features/events/workspace";
+import { readScheduleExceptions, readEventSchedules, readEventAuthoring } from "@/features/events/server";
 import EventManager from "@/features/events/components/EventManager";
-import { PageShell } from "@/app/components/ui/PageShell";
-export default async function EventPage({
-  params,
-}: Readonly<{
-  params: Promise<{ eventId: string }>;
-}>) {
-  await requireViewerPermission("events", "view");
-  const id = Number((await params).eventId);
-  if (!Number.isSafeInteger(id) || id <= 0) notFound();
+import { EventAuthoring } from "@/features/events/components/EventAuthoring";
+
+export default async function EventPage({ params }: Readonly<{ params: Promise<{ eventId: string }> }>) {
+  const detail = await readEventWorkspace((await params).eventId);
   const supabase = await createClient();
-  const detail = await readEventDetail(supabase, id);
-  if (!detail.event) notFound();
-  const exceptions = await readScheduleExceptions(supabase, id);
-  return (
-    <PageShell
-      title={detail.event.title}
-      subtitle="Event details, schedules and exclusions"
-    >
-      <div className="mx-auto max-w-4xl">
-        <EventManager
-          key={`${id}-${detail.event.version}`}
-          event={detail.event}
-          schedules={detail.schedules}
-          campaign={detail.campaign}
-          exceptions={exceptions}
-        />
-      </div>
-    </PageShell>
-  );
+  const authoring = detail.event.publication_status === "draft" ? await readEventAuthoring(supabase, detail.event.id) : null;
+  if (authoring) return <EventAuthoring event={detail.event} initialSchedules={authoring.schedules} draftFields={authoring.fields} />;
+  const [schedules, exceptions] = await Promise.all([
+    readEventSchedules(supabase, detail.event.id),
+    readScheduleExceptions(supabase, detail.event.id),
+  ]);
+  return <EventManager event={detail.event} campaign={detail.campaign} schedules={schedules} exceptions={exceptions} />;
 }

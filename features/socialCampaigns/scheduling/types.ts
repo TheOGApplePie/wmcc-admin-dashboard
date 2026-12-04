@@ -16,33 +16,3 @@ export type SocialChannel =
   | "whatsapp"
   | "tiktok_reel";
 export type SchedulePlatform = "instagram" | "whatsapp" | "tiktok";
-export type EventMilestone = "initial" | "two_weeks" | "one_week" | "two_days" | "one_day" | "event_day";
-
-export interface ScheduleProposal {
-  generationKey: string;
-  kind: "initial" | "reminder" | "optional_reel";
-  milestone: EventMilestone;
-  milestoneDays: number;
-  targetDate: string;
-  eventOccurrenceAt: string;
-  channels: SocialChannel[];
-  compressed: boolean;
-}
-
-export interface EventScheduleInput {
-  campaignId: string;
-  campaignCreatedOn: string;
-  eventOccurrenceAt: string;
-  today: string;
-  isFirstOccurrence?: boolean;
-}
-
-export interface OccupiedSlot {
-  schedulePlatform: SchedulePlatform;
-  date: string;
-  slot: SocialTimeSlot;
-}
-
-export interface SlotOption extends OccupiedSlot {
-  scheduledAt: string;
-}

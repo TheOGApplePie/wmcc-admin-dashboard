@@ -74,3 +74,31 @@ Migration `033_event_cognito_form.sql` adds nullable `events.cognito_form_id` as
 Apply 033 before deploying the corresponding app. It normalizes blank CTA values to null and validates existing CTA pairs; incomplete existing pairs must be corrected if the migration reports a constraint violation. The save RPC and campaign snapshots include the new field. The public-site repository must read `cognito_form_id` to render the form; this admin change does not embed Cognito or invent a form URL for social posts.
 
 Focused schema checks: `node --test tests/event-actions.test.mjs`. In a fresh disposable PostgreSQL database named `wmcc_event_test...`, run `psql -v ON_ERROR_STOP=1 -f tests/event-actions-fixture.sql -f supabase/migrations/033_event_cognito_form.sql -f tests/event-actions.sql`. The minimal fixture tests base-event persistence and constraints with synthetic auth; it does not test the full permission model. Test mutations are rolled back. No shared Supabase migration is performed by these local checks.
+
+## Event authoring changes under development
+
+Migrations 057 and 058 add publication guards and a versioned schedule-input
+snapshot for the creation editor. Blank draft slugs are stored as null; title,
+description and location remain strings. Draft schedules stay in the bounded
+snapshot until publication, when the server validates them and the transactional
+RPC writes normal schedule/rule rows and changes publication status. Existing
+schedule mutation functions still perform audit and campaign invalidation.
+The public website checkout filters event reads to published events and already
+types slugs as nullable; deployed integrations still need staging verification.
+
+Local checks used disposable PostgreSQL fixtures with synthetic permissions and
+the schedule and event mutation functions from migrations 030 and 033. The
+fixtures covered draft recovery, retries, stale versions, authorization,
+duplicate slugs, schedule rollback, multiple schedules and recurrence. These
+fixtures do not simulate the complete deployed schema or Supabase auth.
+
+These migrations are not ready for release without further work: the database
+publication guard checks HTTPS but cannot currently verify the configured
+Supabase project origin for direct RPC callers, and the direct authoring RPC
+does not independently enforce every server recurrence rule. Real-browser
+accessibility and concurrent mutation testing are also outstanding. Do not
+apply them to a hosted database until those gaps and the target database's
+existing constraints have been verified.
+The existing slug-conflict lookup uses `lower(navigation_slug)`. The repository
+does not establish whether the deployed base schema has a matching expression
+index; check the staging catalog and plan before adding an index or releasing.

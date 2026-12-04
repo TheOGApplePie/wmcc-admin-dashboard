@@ -51,16 +51,17 @@ function AnnouncementsHeaderActions() {
 }
 
 export function AnnouncementPage({
-  currentAnnouncements,
+  currentAnnouncements, refreshToken, initialTab = "live",
   expiredAnnouncements,
-  scheduledAnnouncements,
+  scheduledAnnouncements, reviewAnnouncements,
 }: Readonly<{
   currentAnnouncements: Announcement[];
+  refreshToken: string;
+  initialTab?: "live" | "scheduled" | "expired" | "review";
   expiredAnnouncements: Announcement[];
   scheduledAnnouncements: Announcement[];
+  reviewAnnouncements: Announcement[];
 }>) {
-  // Include groups so crossing a publication/expiry boundary resets the preview.
-  const announcementStateKey = JSON.stringify({ currentAnnouncements, expiredAnnouncements, scheduledAnnouncements });
   return (
     <AnnouncementModalProvider>
       <PageShell
@@ -69,10 +70,13 @@ export function AnnouncementPage({
         actions={<AnnouncementsHeaderActions />}
       >
         <AnnouncementsClient
-          key={announcementStateKey}
+          key={initialTab}
+          refreshToken={refreshToken}
+          initialTab={initialTab}
           currentAnnouncements={currentAnnouncements}
           expiredAnnouncements={expiredAnnouncements}
           scheduledAnnouncements={scheduledAnnouncements}
+          reviewAnnouncements={reviewAnnouncements}
         />
         <AnnouncementModals confirmDeleteAnnouncement={confirmDeleteAnnouncement} />
       </PageShell>

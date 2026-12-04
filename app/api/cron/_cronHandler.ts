@@ -1,93 +1,209 @@
-import { hasPerm, type MemberRole } from "@/features/team/permissions";
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/utils/supabase/serviceRole";
-import { publishDelivery, type ClaimedDelivery } from "@/features/socialCampaigns/delivery/publishers";
+import {
+  publishDelivery,
+  type ClaimedDelivery,
+} from "@/features/socialCampaigns/delivery/publishers";
+
+import { withCronLogging } from "./_logging";
 
 function authorized(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
-  return Boolean(secret && req.headers.get("authorization") === `Bearer ${secret}`);
+  return Boolean(
+    secret && req.headers.get("authorization") === `Bearer ${secret}`,
+  );
 }
 
-type FailedDelivery = Pick<ClaimedDelivery, "delivery_id" | "platform" | "attempt_number">;
+type FailedDelivery = Pick<
+  ClaimedDelivery,
+  "delivery_id" | "platform" | "attempt_number"
+>;
 
 async function notifyTerminalFailure(delivery: FailedDelivery, error: string) {
   const supabase = createServiceClient();
-  const { data: profiles } = await supabase.from("profiles").select("id, role, permission_overrides").eq("status", "active");
-  const recipients = (profiles ?? []).filter((profile) =>
-    hasPerm(profile.role as MemberRole, profile.permission_overrides, "social", "publish"),
+  const { error: notificationError } = await supabase.rpc(
+    "notify_social_publishers",
+    {
+      p_type: "social_delivery_failed",
+      p_title: "Social post needs attention",
+      p_body: `${delivery.platform} delivery needs attention (attempt ${delivery.attempt_number}): ${error}`,
+      p_entity_type: "social_post",
+      p_entity_id: delivery.delivery_id,
+    },
   );
-  if (!recipients.length) return;
-  await supabase.from("notifications").insert(recipients.map((profile) => ({
-    user_id: profile.id,
-    type: "social_delivery_failed",
-    title: "Social post needs attention",
-    body: `${delivery.platform} delivery failed after ${delivery.attempt_number} attempts: ${error}`,
-    entity_type: "social_post",
-    entity_id: delivery.delivery_id,
-  })));
+  if (notificationError) throw new Error(notificationError.message);
 }
 
-export async function runCronSlot(req: NextRequest, slot: string): Promise<NextResponse> {
-  if (!authorized(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (process.env.SOCIAL_DELIVERY_ENABLED !== "true") {
-    return NextResponse.json({
-      ok: true,
-      bypassed: true,
-      slot,
-      message: "Social delivery is disabled; the cron ran without claiming posts.",
-    });
-  }
-  const supabase = createServiceClient();
-  const staleBefore = new Date(Date.now() - 30 * 60_000).toISOString();
-  const { data: recovered, error: recoveryError } = await supabase.rpc("recover_stuck_social_posts", {
-    p_stale_before: staleBefore,
-  });
-  if (recoveryError) return NextResponse.json({ error: recoveryError.message }, { status: 500 });
-  for (const delivery of recovered ?? []) {
-    if (delivery.terminal) {
-      await notifyTerminalFailure({
-        delivery_id: delivery.delivery_id,
-        platform: delivery.platform,
-        attempt_number: delivery.attempt_number,
-      }, "The publishing worker stopped before completing the final attempt.");
-    }
-  }
-  const { data, error } = await supabase.rpc("claim_social_posts", { p_limit: 20 });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  const results = [];
-  for (const delivery of (data ?? []) as ClaimedDelivery[]) {
-    const result = await publishDelivery(delivery);
-    if (result.pending) {
-      const { error: pendingError } = await supabase.rpc("mark_social_delivery_provider_processing", {
-        p_delivery_id: delivery.delivery_id,
-        p_provider_post_id: result.providerId ?? null,
-        p_message: result.error ?? "Provider is processing the publication.",
+export async function runDeliveryCron(req: NextRequest, onlyPostId?: string): Promise<NextResponse> {
+  return withCronLogging("delivery", async (log) => {
+    if (!authorized(req)) {
+      log.warn("unauthorized", {
+        secretConfigured: Boolean(process.env.CRON_SECRET),
       });
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (process.env.SOCIAL_DELIVERY_ENABLED !== "true") {
+      log.summary({ bypassed: true });
+      return NextResponse.json({ ok: true, summary: { bypassed: true } });
+    }
+    const supabase = createServiceClient();
+    let notificationFailures = 0;
+    const notifyFailure = async (delivery: FailedDelivery, error: string) => {
+      try { await notifyTerminalFailure(delivery, error); }
+      catch (notificationError) {
+        notificationFailures++;
+        log.error("delivery_notification_failed", { deliveryId: delivery.delivery_id, error: notificationError instanceof Error ? notificationError.message : String(notificationError) });
+      }
+    };
+    const staleBefore = new Date(Date.now() - 30 * 60_000).toISOString();
+    const { data: recovered, error: recoveryError } = onlyPostId ? { data: [], error: null } : await supabase.rpc(
+      "recover_stuck_social_posts", { p_stale_before: staleBefore },
+    );
+    if (recoveryError) {
+      log.error("recovery_failed", { error: recoveryError.message });
+      return NextResponse.json(
+        { error: recoveryError.message },
+        { status: 500 },
+      );
+    }
+    for (const delivery of recovered ?? []) {
+      if (delivery.terminal) {
+        await notifyFailure(
+          {
+            delivery_id: delivery.delivery_id,
+            platform: delivery.platform,
+            attempt_number: delivery.attempt_number,
+          },
+          "The worker stopped before the provider outcome was recorded. Confirm the outcome before retrying.",
+        );
+      }
+    }
+    const { data: unauthorized, error: holdError } = onlyPostId ? { data: [], error: null } : await supabase.rpc("hold_unauthorized_due_social_posts", { p_limit: 100 });
+    if (holdError) {
+      log.error("publisher_hold_failed", { error: holdError.message });
+      return NextResponse.json({ error: holdError.message }, { status: 500 });
+    }
+    for (const delivery of unauthorized ?? []) {
+      await notifyFailure(delivery, "The publishing administrator is no longer authorized or needs to reconnect WhatsApp.");
+    }
+    const { data, error } = onlyPostId
+      ? await supabase.rpc("claim_specific_social_post", { p_id: onlyPostId })
+      : await supabase.rpc("claim_social_posts", { p_limit: 5 });
+    if (error) {
+      log.error("claim_failed", { error: error.message });
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    const results: Array<{ id: string; platform?: ClaimedDelivery["platform"]; ok: boolean; pending?: boolean; retrying?: boolean; error?: string }> = [];
+    await Promise.all(((data ?? []) as ClaimedDelivery[]).map(async (delivery) => {
+      try {
+      const context = {
+        deliveryId: delivery.delivery_id,
+        platform: delivery.platform,
+        attempt: delivery.attempt_number,
+      };
+      const result = await publishDelivery(delivery);
+      if (result.uncertain) {
+        const { error: holdError } = await supabase.rpc("mark_social_delivery_uncertain", {
+          p_id: delivery.delivery_id, p_provider_id: result.providerId ?? null, p_error: result.error ?? null,
+        });
+        if (holdError) {
+          log.error("reconciliation_hold_failed", { ...context, error: holdError.message });
+          results.push({ id: delivery.delivery_id, ok: false, error: holdError.message });
+        } else {
+          await notifyFailure(delivery, "The provider outcome is unknown. Confirm it before retrying.");
+          results.push({ id: delivery.delivery_id, ok: false, error: "Provider outcome requires reconciliation." });
+        }
+        return;
+      }
+      if (result.pending) {
+        const { error: pendingError } = await supabase.rpc(
+          "mark_social_delivery_provider_processing",
+          {
+            p_delivery_id: delivery.delivery_id,
+            p_provider_post_id: result.providerId ?? null,
+            p_message:
+              result.error ?? "Provider is processing the publication.",
+          },
+        );
+        if (pendingError)
+          log.error("provider_state_save_failed", {
+            ...context,
+            error: pendingError.message,
+          });
+        results.push({
+          id: delivery.delivery_id,
+          platform: delivery.platform,
+          ok: false,
+          pending: !pendingError,
+          error: pendingError?.message,
+        });
+        return;
+      }
+      const { error: completionError } = await supabase.rpc(
+        "complete_social_delivery_attempt",
+        {
+          p_delivery_id: delivery.delivery_id,
+          p_success: result.success,
+          p_provider_post_id: result.providerId ?? null,
+          p_external_url: result.externalUrl ?? null,
+          p_error: result.error ?? null,
+          p_retryable: result.retryable ?? false,
+        },
+      );
+      if (completionError) {
+        log.error("completion_save_failed", {
+          ...context,
+          error: completionError.message,
+        });
+        results.push({
+          id: delivery.delivery_id,
+          ok: false,
+          error: completionError.message,
+        });
+        return;
+      }
+      const terminalFailure =
+        !result.success && (!result.retryable || delivery.attempt_number >= 3);
+      if (terminalFailure) log.error("delivery_failed", context);
+      else if (!result.success) log.warn("delivery_retry_pending", context);
+      if (terminalFailure)
+        await notifyFailure(
+          delivery,
+          result.error ?? "Unknown provider failure.",
+        );
       results.push({
         id: delivery.delivery_id,
         platform: delivery.platform,
-        ok: false,
-        pending: !pendingError,
-        error: pendingError?.message,
+        ok: result.success,
+        retrying: !result.success && !terminalFailure,
       });
-      continue;
-    }
-    const { error: completionError } = await supabase.rpc("complete_social_delivery_attempt", {
-      p_delivery_id: delivery.delivery_id,
-      p_success: result.success,
-      p_provider_post_id: result.providerId ?? null,
-      p_external_url: result.externalUrl ?? null,
-      p_error: result.error ?? null,
-      p_retryable: result.retryable ?? false,
-    });
-    if (completionError) {
-      results.push({ id: delivery.delivery_id, ok: false, error: completionError.message });
-      continue;
-    }
-    const terminalFailure = !result.success && (!result.retryable || delivery.attempt_number >= 3);
-    if (terminalFailure) await notifyTerminalFailure(delivery, result.error ?? "Unknown provider failure.");
-    results.push({ id: delivery.delivery_id, platform: delivery.platform, ok: result.success, retrying: !result.success && !terminalFailure });
-  }
-  return NextResponse.json({ slot, recovered: recovered?.length ?? 0, claimed: results.length, results });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log.error("delivery_worker_failed", { deliveryId: delivery.delivery_id, error: message });
+        results.push({ id: delivery.delivery_id, ok: false, error: message });
+      }
+    }));
+    const summary = {
+      recovered: recovered?.length ?? 0,
+      notificationFailures,
+      claimed: results.length,
+      sent: results.filter((result) => result.ok).length,
+      pending: results.filter((result) => "pending" in result && result.pending)
+        .length,
+      retrying: results.filter(
+        (result) => "retrying" in result && result.retrying,
+      ).length,
+      failed: results.filter(
+        (result) =>
+          !result.ok &&
+          !("pending" in result && result.pending) &&
+          !("retrying" in result && result.retrying),
+      ).length,
+    };
+    log.summary(summary);
+
+    const ok = summary.failed === 0 && summary.notificationFailures === 0;
+    return NextResponse.json({ ok, summary }, { status: ok ? 200 : 503 });
+  });
 }

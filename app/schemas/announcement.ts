@@ -2,6 +2,8 @@ import { z } from "zod";
 import { FIVE_MB } from "../constants/general";
 export interface Announcement {
   id: number;
+  review_state: "draft" | "pending" | "approved" | "withdrawn";
+  revision: number;
   publish_at: Date | string | null;
   title: string;
   description: string;
@@ -20,6 +22,7 @@ export interface Announcement {
 export const AnnouncementZod = z
   .object({
     id: z.coerce.number().optional(),
+    revision: z.number().int().positive().optional(),
     publish_at: z.coerce.date().nullable(),
     title: z.string().trim().max(50).min(3),
     description: z.string().trim().max(200).min(20),
@@ -45,12 +48,12 @@ export const AnnouncementZod = z
           path: ["poster_file"],
         });
       } else if (
-        !["image/jpeg", "image/jpg", "image/png"].includes(image.type)
+        !["image/jpeg", "image/jpg"].includes(image.type)
       ) {
         ctx.addIssue({
           code: "custom",
           message:
-            "The file you are uploading is of an unsupported type. Please only upload JPEG/JPG or PNG images",
+            "The file you are uploading is of an unsupported type. Please only upload JPG/JPEG images",
           path: ["poster_file"],
         });
       }
