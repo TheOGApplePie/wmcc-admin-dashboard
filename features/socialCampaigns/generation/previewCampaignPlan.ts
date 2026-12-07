@@ -33,12 +33,14 @@ export async function previewCampaignPlan(supabase: SupabaseClient, input: {
 }) {
   const now = Temporal.Instant.from(input.now ?? new Date().toISOString());
   const today = now.toZonedDateTimeISO("America/Toronto").toPlainDate();
+  // A session earlier today still blocks later sessions' reminders today.
+  const dayStart = today.toPlainDateTime("00:00").toZonedDateTime("America/Toronto").toInstant();
   const through = today.add({ days: input.horizonDays - 1 });
   const end = through.add({ days: 1 }).toPlainDateTime("00:00").toZonedDateTime("America/Toronto").toInstant();
   const occurrenceEnd = through.add({ days: 29 }).toPlainDateTime("00:00").toZonedDateTime("America/Toronto").toInstant();
   const [eventResult, occurrences, scheduleVersions] = await Promise.all([
     supabase.from("events").select("id,title,version,publication_status").eq("id", input.eventId).maybeSingle(),
-    readScheduleDates(supabase, now.toString(), occurrenceEnd.toString(), input.eventId),
+    readScheduleDates(supabase, dayStart.toString(), occurrenceEnd.toString(), input.eventId),
     supabase.from("event_schedules").select("id,version,cancelled").eq("event_id", input.eventId).order("id"),
   ]);
   if (eventResult.error) throw new Error(eventResult.error.message);
