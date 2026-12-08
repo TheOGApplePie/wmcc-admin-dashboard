@@ -11,6 +11,8 @@ import { EventActions } from "./EventActions";
 export function EventWorkspaceHeader({ event, campaign }: Readonly<{ event: BaseEvent; campaign: Campaign | null }>) {
   const pathname = usePathname();
   const canSocial = useCan("social.view");
+  const canEmail = useCan("email.view");
+  const canViewEvents = useCan("events.view");
   const { run, busy, error } = useEventMutation();
   const guard = useNavigationGuard();
   const register = guard?.register;
@@ -41,6 +43,8 @@ export function EventWorkspaceHeader({ event, campaign }: Readonly<{ event: Base
         {[[base, "Overview"], [`${base}/registrants`, "Registrants"]].map(([href, label]) => <GuardedLink key={href} href={href} prefetch={href === base ? undefined : false} aria-current={pathname === href ? "page" : undefined}
           className={`border-b-2 pb-4 pt-2 text-sm transition-colors sm:text-base ${pathname === href ? "border-teal font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}>{label}</GuardedLink>)}
       </nav>
+      <div className="flex flex-wrap items-center gap-4">
+      {canEmail && canViewEvents && <GuardedLink href={`/dashboard/email?event=${event.id}`} prefetch={false} className="mb-3 text-sm font-medium text-muted hover:text-teal-dark">Event email campaign <span aria-hidden="true">↗</span></GuardedLink>}
       {canSocial && <GuardedLink href={campaign ? `/dashboard/posts/${campaign.id}` : "/dashboard/posts"}
         title={campaign ? campaign.name : undefined}
         className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-muted transition-colors hover:text-teal-dark">
@@ -48,6 +52,7 @@ export function EventWorkspaceHeader({ event, campaign }: Readonly<{ event: Base
         {campaign ? "Manage campaign" : "Link a campaign in Social Posts"}
         <span aria-hidden="true">↗</span>
       </GuardedLink>}
+      </div>
     </div>
   </div>;
 }

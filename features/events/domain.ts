@@ -252,3 +252,26 @@ export function campaignScheduleDates(schedule: Schedule, through: string): Sche
   }
   return dates;
 }
+
+/** Finds the last completed, uncanceled occurrence without returning its history. */
+export function lastCompletedScheduleDate(
+  schedule: Pick<Schedule, "start_at" | "end_at" | "time_zone" | "recurrence_rule">,
+  cutoff: string,
+): ScheduleDate | null {
+  const start = Temporal.Instant.from(schedule.start_at).toZonedDateTimeISO(schedule.time_zone).toPlainDateTime();
+  const end = Temporal.Instant.from(schedule.end_at).toZonedDateTimeISO(schedule.time_zone).toPlainDateTime();
+  const instant = Temporal.Instant.from(cutoff);
+  if (Temporal.Instant.compare(schedule.end_at, instant) > 0) return null;
+  if (!schedule.recurrence_rule) return scheduleDates(schedule)[0] ?? null;
+  const duration = start.until(end);
+  const rule = new RRule(recurrenceOptions(schedule.recurrence_rule, start));
+  const upper = instant.toZonedDateTimeISO(schedule.time_zone).toPlainDateTime().subtract(duration);
+  const excluded = new Set((schedule.recurrence_rule.exdates ?? []).map(date => date.slice(0, ISO_DATE_LENGTH)));
+  let candidate = rule.before(new Date(`${upper}Z`), true);
+  while (candidate) {
+    const occurrence = resolveGeneratedDate(candidate, duration, schedule.time_zone, excluded);
+    if (!occurrence.cancelled && Temporal.Instant.compare(occurrence.end_at, instant) <= 0) return occurrence;
+    candidate = rule.before(candidate, false);
+  }
+  return null;
+}

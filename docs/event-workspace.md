@@ -9,7 +9,7 @@ changes. Confirm that no other application calls `mutate_event` or
 `save_event_authoring` as an authenticated user, then apply **060**. Do not
 automatically apply both migrations before deploying the dashboard: 060 disables
 RPCs used by the previous dashboard. The server requires
-`SUPABASE_SERVICE_ROLE_KEY` and `NEXT_PUBLIC_SUPABASE_URL`.
+`SUPABASE_SECRET_KEY` and `NEXT_PUBLIC_SUPABASE_URL`.
 
 The server verifies the signed-in user and permissions; the service-only bridge
 checks the actor's current database permissions and invokes the existing audited

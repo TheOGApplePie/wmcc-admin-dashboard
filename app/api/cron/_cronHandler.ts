@@ -5,6 +5,8 @@ import {
   type ClaimedDelivery,
 } from "@/features/socialCampaigns/delivery/publishers";
 
+import { deliverDueDigest, deliverDueInvitation } from "@/features/email/campaignDelivery";
+import { createMailerLite } from "@/features/email/mailerlite";
 import { withCronLogging } from "./_logging";
 
 function authorized(req: NextRequest): boolean {
@@ -42,11 +44,33 @@ export async function runDeliveryCron(req: NextRequest, onlyPostId?: string): Pr
       });
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (process.env.SOCIAL_DELIVERY_ENABLED !== "true") {
+    const socialEnabled = process.env.SOCIAL_DELIVERY_ENABLED === "true";
+    const digestEnabled = !onlyPostId && process.env.EMAIL_DIGEST_DELIVERY_ENABLED === "true";
+    const invitationEnabled = !onlyPostId && process.env.EMAIL_INVITATION_DELIVERY_ENABLED === "true";
+    if (!socialEnabled && !digestEnabled && !invitationEnabled) {
       log.summary({ bypassed: true });
       return NextResponse.json({ ok: true, summary: { bypassed: true } });
     }
     const supabase = createServiceClient();
+    const token = process.env.MAILERLITE_API_TOKEN?.trim();
+    const provider = token ? createMailerLite(token) : null;
+    const runEmail = async (enabled: boolean, dispatch: typeof deliverDueDigest, allowlisted: string | undefined) => {
+      if (!enabled) return { outcome: "disabled", issues: 0 };
+      if (!provider) return { outcome: "token_missing", issues: 1 };
+      const allowlist = allowlisted?.split(",").map(email => email.trim().toLowerCase()).filter(Boolean);
+      return dispatch(supabase,provider,new Date(),allowlist ? new Set(allowlist) : null)
+        .catch(() => ({ outcome: "worker_failed", issues: 1 }));
+    };
+    const email = Promise.all([
+      runEmail(digestEnabled, deliverDueDigest, process.env.MAILERLITE_DIGEST_RECIPIENT_ALLOWLIST),
+      runEmail(invitationEnabled, deliverDueInvitation, process.env.MAILERLITE_INVITATION_RECIPIENT_ALLOWLIST),
+    ]).then(([digest,invitation]) => ({ digest, invitation }));
+    if (!socialEnabled) {
+      const results = await email;
+      const ok = results.digest.issues + results.invitation.issues === 0;
+      log.summary({ bypassed: true, ...results });
+      return NextResponse.json({ ok, summary: { bypassed: true, ...results } }, { status: ok ? 200 : 503 });
+    }
     let notificationFailures = 0;
     const notifyFailure = async (delivery: FailedDelivery, error: string) => {
       try { await notifyTerminalFailure(delivery, error); }
@@ -61,6 +85,7 @@ export async function runDeliveryCron(req: NextRequest, onlyPostId?: string): Pr
     );
     if (recoveryError) {
       log.error("recovery_failed", { error: recoveryError.message });
+      await email;
       return NextResponse.json(
         { error: recoveryError.message },
         { status: 500 },
@@ -201,9 +226,10 @@ export async function runDeliveryCron(req: NextRequest, onlyPostId?: string): Pr
           !("retrying" in result && result.retrying),
       ).length,
     };
-    log.summary(summary);
+    const emailResults = await email;
+    log.summary({ ...summary, ...emailResults });
 
-    const ok = summary.failed === 0 && summary.notificationFailures === 0;
-    return NextResponse.json({ ok, summary }, { status: ok ? 200 : 503 });
+    const ok = summary.failed === 0 && summary.notificationFailures === 0 && emailResults.digest.issues + emailResults.invitation.issues === 0;
+    return NextResponse.json({ ok, summary: { ...summary, ...emailResults } }, { status: ok ? 200 : 503 });
   });
 }

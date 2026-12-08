@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/utils/supabase/serviceRole";
+import { prepareRecurringInvitations } from "@/features/email/invitationPreparation";
+import { prepareDueDigest } from "@/features/email/digestPreparation";
 import { runApprovedGeneration } from "@/features/socialCampaigns/generation/runApprovedGeneration";
 
 import { withCronLogging } from "../_logging";
@@ -56,6 +58,25 @@ export async function GET(req: NextRequest) {
       }
       if (!campaigns || campaigns.length < 50) break;
       lastId = campaigns[campaigns.length - 1].id;
+    }
+    if (process.env.EMAIL_DIGEST_PREPARATION_ENABLED === "true") {
+      try {
+        const outcome = await prepareDueDigest(supabase,cutoff);
+        log.info("digest_preparation", { outcome });
+      } catch {
+        summary.failed++;
+        log.error("digest_preparation_failed");
+      }
+    }
+    if (process.env.EMAIL_INVITATION_DELIVERY_ENABLED === "true") {
+      try {
+        const invitations = await prepareRecurringInvitations(supabase,cutoff);
+        summary.failed += invitations.failed;
+        log.info("invitation_preparation", invitations);
+      } catch {
+        summary.failed++;
+        log.error("invitation_preparation_failed");
+      }
     }
     log.summary(summary);
 

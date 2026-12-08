@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireViewerPermission } from "@/features/access/server";
-import { readRegistrants } from "@/features/events/readRegistrants";
+import { readRegistrants, readSignupsSinceLastSession } from "@/features/events/readRegistrants";
 import { readEventWorkspace } from "@/features/events/workspace";
 import { RegistrationAvailability } from "@/features/events/components/RegistrationAvailability";
 import { LocalRegistrationDetails } from "@/features/events/components/LocalRegistrationDetails";
@@ -26,9 +26,10 @@ export default async function EventRegistrantsPage({ params, searchParams }: Rea
   const page = validPage(query.page);
   const columnPage = validPage(query.columns);
   const base = `/dashboard/events/${event.id}/registrants`;
-  const { availability, data, error } = await readRegistrants({
-    eventId: event.id, page, pageSize: PAGE_SIZE, columnPage, columnPageSize: COLUMN_PAGE_SIZE,
-  });
+  const [{ availability,data,error }, recent] = await Promise.all([
+    readRegistrants({ eventId: event.id, page, pageSize: PAGE_SIZE, columnPage, columnPageSize: COLUMN_PAGE_SIZE }),
+    readSignupsSinceLastSession(event.id),
+  ]);
   if (error) throw new Error(error.message);
   const rows = parseRegistrations(data?.registrations ?? []);
   const columns = parseRegistrationColumns(data?.columns ?? []);
@@ -52,6 +53,8 @@ export default async function EventRegistrantsPage({ params, searchParams }: Rea
       <h2 id="registrants-heading" className="text-lg font-semibold">Registrants</h2>
       <RegistrationAvailability eventId={event.id} availability={availability} />
       <p className="text-sm text-muted">Registrations for the entire event, including all recurring sessions. Select a registration to view its complete submitted fields.</p>
+      {recent && <p className="text-sm"><strong>{recent.count}</strong> new registrations since the last session ended
+        {" "}({new Date(recent.lastEnd).toLocaleString("en-CA",{timeZone:"America/Toronto"})}).</p>}
       <p className="text-sm">{total} {total === 1 ? "registration" : "registrations"}{rows.length > 0 && ` · Showing ${offset + 1}–${offset + rows.length}`}</p>
       {!rows.length ? (
         <p className="rounded-xl border border-line p-5 text-sm text-muted">{total === 0 ? "No registrations yet." : "No registrations on this page."}</p>
