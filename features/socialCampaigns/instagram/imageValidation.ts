@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { assertImageRatio } from "../lib/imageDimensions";
+import { supabaseUrl } from "@/utils/supabase/apiKeys";
 import { createServiceClient } from "@/utils/supabase/serviceRole";
 
 export class InstagramImageValidationError extends Error {}
@@ -43,7 +44,7 @@ export async function assertInstagramImageUrl(
   value: string,
 ) {
   const url = new URL(value);
-  const origin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin;
+  const origin = new URL(supabaseUrl()).origin;
   const prefix = "/storage/v1/object/public/event-posters/";
   if (
     url.origin !== origin ||

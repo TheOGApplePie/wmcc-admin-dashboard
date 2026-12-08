@@ -42,14 +42,21 @@ npm start
 
 ## Environment variables
 
-Create `.env.local` in the project root. Obtain project-specific values from the corresponding
-service dashboards; never commit secrets.
+Create `.env.local` in the project root. For local development (`npm run dev`), use the DEV Supabase project:
+
+```env
+NEXT_PUBLIC_DEV_SUPABASE_URL=https://ctxugrkzpzyuwfezsmdz.supabase.co
+NEXT_PUBLIC_DEV_SUPABASE_PUBLISHABLE_KEY=
+DEV_SUPABASE_SECRET_KEY=
+```
+
+For deployed builds, configure the following variables in the applicable Vercel project. Obtain values from the corresponding service dashboards and keep secrets out of Git.
 
 ```env
 # Supabase
 NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
+SUPABASE_SECRET_KEY=
 
 # Cron authentication
 CRON_SECRET=
@@ -69,6 +76,8 @@ WHATSAPP_API_TOKEN=
 TIKTOK_ACCESS_TOKEN=
 TIKTOK_BRAND_ORGANIC=false
 ```
+
+For the DEV dashboard, set the Supabase URL and keys from the same project. Get the new keys from **Settings → API Keys → Publishable and secret API keys**. Configure the secret key on the server. Redeploy after changing the public key so Next.js includes it in the browser build. Verify signed-in dashboard reads, signed uploads, and an authorized server operation in DEV. [Supabase migration guide](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys)
 
 Configure these values separately in Vercel Production; `.env.local` is not uploaded
 by the GitHub workflows. `CRON_SECRET` must match the secret configured in the active Lightsail scheduler; requests
