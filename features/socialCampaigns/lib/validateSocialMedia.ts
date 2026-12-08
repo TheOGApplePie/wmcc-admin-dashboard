@@ -1,4 +1,5 @@
 import "server-only";
+import { supabaseUrl } from "@/utils/supabase/apiKeys";
 import { createServiceClient } from "@/utils/supabase/serviceRole";
 import { assertInstagramImageUrl } from "@/features/socialCampaigns/instagram/imageValidation";
 import type { SocialChannel } from "@/features/socialCampaigns/scheduling/types";
@@ -15,7 +16,7 @@ export async function assertSocialMediaSelection(
 ) {
   if (!mediaItems.length) return;
   const service = createServiceClient();
-  const storageOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin;
+  const storageOrigin = new URL(supabaseUrl()).origin;
 
   for (const item of mediaItems) {
     const url = new URL(item.url);
