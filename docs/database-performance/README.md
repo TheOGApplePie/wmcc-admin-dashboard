@@ -48,6 +48,6 @@ Measure logical actions, API requests and nested database work separately. Give 
 
 ## Email rollout order
 
-Apply WhatsApp migration 093 before email migrations 094–102. If the DEV ledger contains a draft email version from 084–092, reconcile the migration history and schema before applying the renumbered files. Apply migration 102 before deploying website code that calls the new registration RPC.
+Apply WhatsApp migration 084 before email migrations 085–093. Before deployment, verify the target ledger and schema. If a previous draft of the WhatsApp or email migrations was applied under different filenames, reconcile the history before applying the renumbered files. Apply migration 093 before deploying website code that calls the new registration RPC.
 
 The DEV migration automation is maintained on the `dev-to-prod-workflow` branch. See the [email workspace guide](../email-workspace.md) for the DEV email seed, provider setup, and smoke tests.
