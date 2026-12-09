@@ -46,3 +46,6 @@ next-env.d.ts
 # Disposable local event migration tests
 /.tmp-event-db/
 /.tmp-npm-cache/
+
+# Supabase CLI local state
+/supabase/.temp/

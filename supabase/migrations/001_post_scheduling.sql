@@ -86,8 +86,8 @@ CREATE TABLE post_logs (
 CREATE INDEX idx_post_logs_post_id ON post_logs(post_id);
 
 -- ─── Row Level Security ───────────────────────────────────────────────────────
--- Dashboard uses the anon key (add policies to match your auth setup).
--- Cron routes use SUPABASE_SERVICE_ROLE_KEY which bypasses RLS entirely.
+-- Dashboard sessions respect RLS policies.
+-- Cron routes use a privileged server client that bypasses RLS.
 
 ALTER TABLE post_campaigns  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE scheduled_posts ENABLE ROW LEVEL SECURITY;

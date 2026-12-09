@@ -94,4 +94,4 @@ CREATE POLICY "Users can update own notifications"
   USING (auth.uid() = user_id);
 
 -- Service role (cron) inserts notifications — no RLS restriction needed for insert
--- because the cron uses the service role key which bypasses RLS.
+-- because the cron uses a privileged server client that bypasses RLS.
