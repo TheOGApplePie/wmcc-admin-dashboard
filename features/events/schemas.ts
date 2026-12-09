@@ -6,7 +6,6 @@ import {
   EVENT_FIELD_LIMITS,
 } from "./constants";
 import { z } from "zod";
-import { configuredSupabaseUrl } from "@/utils/supabase/apiKeys";
 const https = z
   .url()
   .refine((value) => URL.canParse(value) && new URL(value).protocol === "https:", "Use an HTTPS URL.");
@@ -14,7 +13,7 @@ const poster = https.refine(
   (value) =>
     URL.canParse(value) && new URL(value).origin ===
     new URL(
-      configuredSupabaseUrl() ?? "https://placeholder.supabase.co",
+      process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://placeholder.supabase.co",
     ).origin,
   "Use this project's Supabase Storage URL.",
 );

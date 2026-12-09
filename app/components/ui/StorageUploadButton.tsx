@@ -2,7 +2,6 @@
 
 import { useRef, useState } from "react";
 import { createBrowserClient } from "@supabase/ssr";
-import { apiKeyFetch, publishableKey, supabaseUrl } from "@/utils/supabase/apiKeys";
 import { checkImageFileRatio } from "@/features/socialCampaigns/lib/imageDimensions";
 import { prepareStorageUpload } from "@/actions/storageMedia";
 
@@ -39,8 +38,7 @@ async function uploadFile(file: File, props: Props) {
     mediaKind: props.mediaKind, name: file.name, contentType, size: file.size });
   const target = result?.data?.data;
   if (!target) throw new Error(result?.data?.error || "Unable to prepare upload. Check your permission and file details.");
-  const key = publishableKey();
-  const client = createBrowserClient(supabaseUrl(), key, { global: { fetch: apiKeyFetch(key) } });
+  const client = createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
   const { error } = await client.storage.from(props.bucket).uploadToSignedUrl(target.path, target.token, file, { contentType });
   if (error) throw new Error(error.message);
   return target.url;

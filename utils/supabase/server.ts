@@ -1,16 +1,13 @@
 import { createServerClient } from "@supabase/ssr";
-import { apiKeyFetch, publishableKey, supabaseUrl } from "./apiKeys";
 import { cookies } from "next/headers";
 
 export async function createClient() {
   const cookieStore = await cookies();
-  const key = publishableKey();
 
   return createServerClient(
-    supabaseUrl(),
-    key,
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
-      global: { fetch: apiKeyFetch(key) },
       cookies: {
         getAll() {
           return cookieStore.getAll();

@@ -1,10 +1,6 @@
-import { configuredSupabaseUrl } from "./utils/supabase/apiKeys";
-
-const storage = configuredSupabaseUrl();
-
-const nextConfig = {
+module.exports = {
   images: {
-    remotePatterns: storage ? [new URL("/**",storage)] : [],
+    remotePatterns: [new URL("https://gkpctbvyswcfccogoepl.supabase.co/**")],
   },
   experimental: {
     serverActions: {
@@ -12,5 +8,3 @@ const nextConfig = {
     },
   },
 };
-
-export default nextConfig;
