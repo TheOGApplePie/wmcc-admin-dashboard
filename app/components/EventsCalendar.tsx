@@ -36,7 +36,7 @@ const CALENDAR_PLUGINS = [
 
 export default function EventsCalendar() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const [detailsCollapsed, setDetailsCollapsed] = useState(true);
   const [calendarOccurrences, setCalendarOccurrences] = useState<Event[]>([]);
   const router = useRouter();
   const [isCalendarReady, setIsCalendarReady] = useState(false);

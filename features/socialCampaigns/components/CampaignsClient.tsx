@@ -1,7 +1,10 @@
 "use client";
 import styles from "@/features/socialCampaigns/components/CampaignLayout.module.css";
 
-import { GuardedLink as Link, useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
+import {
+  GuardedLink as Link,
+  useNavigationGuard,
+} from "@/features/navigation/UnsavedChangesProvider";
 import { useRouter } from "next/navigation";
 import { getSocialCalendarPosts } from "@/actions/socialCampaigns";
 import { useEffect, useState } from "react";
@@ -19,16 +22,20 @@ import ManualPostModal from "./ManualPostModal";
 import PostStatusBadge from "./PostStatusBadge";
 import WhatsAppAccountButton from "./WhatsAppAccountButton";
 
-
 export default function CampaignsClient({
-  initialCampaigns, statusFilter, page, total,
+  initialCampaigns,
+  statusFilter,
+  page,
+  total,
   calendarDeliveries,
   canEdit,
   canPublish,
   canDelete,
 }: Readonly<{
   initialCampaigns: SocialCampaignSummary[];
-  statusFilter: CampaignStatus | "current" | "all"; page: number; total: number;
+  statusFilter: CampaignStatus | "current" | "all";
+  page: number;
+  total: number;
   calendarDeliveries: SocialCalendarPost[];
   canEdit: boolean;
   canPublish: boolean;
@@ -38,46 +45,76 @@ export default function CampaignsClient({
   const [calendarRefresh, setCalendarRefresh] = useState(0);
   const [deliveries, setDeliveries] = useState(calendarDeliveries);
   const router = useRouter();
-  const [campaignsCollapsed, setCampaignsCollapsed] = useState(false);
+  const [campaignsCollapsed, setCampaignsCollapsed] = useState(true);
   const { options, load } = useCampaignEditorOptions();
   const [creating, setCreating] = useState(false);
   const guard = useNavigationGuard();
-  const closeCreation = () => { if (guard) guard.request(() => setCreating(false), ["social-campaign-plan", "social-post-editor"]); else setCreating(false); };
+  const closeCreation = () => {
+    if (guard)
+      guard.request(
+        () => setCreating(false),
+        ["social-campaign-plan", "social-post-editor"],
+      );
+    else setCreating(false);
+  };
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(
     null,
   );
   // The selected DTO can come from the calendar, independently of the sidebar page.
-  const [editingDelivery, setEditingDelivery] = useState<SocialCalendarPost | null>(null);
+  const [editingDelivery, setEditingDelivery] =
+    useState<SocialCalendarPost | null>(null);
   const [manualPostSeed, setManualPostSeed] = useState<{
     campaignId: string | null;
     date: string | null;
   } | null>(null);
-  const [selectedDeliveries, setSelectedDeliveries] = useState<SocialCalendarPost[]>([]);
+  const [selectedDeliveries, setSelectedDeliveries] = useState<
+    SocialCalendarPost[]
+  >([]);
   const [postPage, setPostPage] = useState(1);
   const [hasMorePosts, setHasMorePosts] = useState(false);
   const [postsError, setPostsError] = useState<string | null>(null);
   useEffect(() => {
     if (!selectedCampaignId) return;
     let cancelled = false;
-    getSocialCalendarPosts({ campaignId: selectedCampaignId, page: postPage }).then(result => {
-      if (cancelled) return;
-      if (!result?.data?.data || result.data.error) { setPostsError(result?.data?.error || "Could not load posts."); return; }
-      setPostsError(null); setSelectedDeliveries(result.data.data);
-      setHasMorePosts("hasMore" in result.data && Boolean(result.data.hasMore));
-    }).catch(() => { if (!cancelled) setPostsError("Could not load posts."); });
-    return () => { cancelled = true; };
+    getSocialCalendarPosts({ campaignId: selectedCampaignId, page: postPage })
+      .then((result) => {
+        if (cancelled) return;
+        if (!result?.data?.data || result.data.error) {
+          setPostsError(result?.data?.error || "Could not load posts.");
+          return;
+        }
+        setPostsError(null);
+        setSelectedDeliveries(result.data.data);
+        setHasMorePosts(
+          "hasMore" in result.data && Boolean(result.data.hasMore),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setPostsError("Could not load posts.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedCampaignId, postPage, deliveries]);
   const updateDelivery = (updated: SocialCalendarPost) => {
-    setDeliveries((current) => current.some((item) => item.id === updated.id)
-      ? current.map((item) => item.id === updated.id ? updated : item)
-      : [...current, updated]);
-    setSelectedDeliveries((current) => current.map((item) => item.id === updated.id ? updated : item));
-    setEditingDelivery((current) => current?.id === updated.id ? updated : current);
+    setDeliveries((current) =>
+      current.some((item) => item.id === updated.id)
+        ? current.map((item) => (item.id === updated.id ? updated : item))
+        : [...current, updated],
+    );
+    setSelectedDeliveries((current) =>
+      current.map((item) => (item.id === updated.id ? updated : item)),
+    );
+    setEditingDelivery((current) =>
+      current?.id === updated.id ? updated : current,
+    );
   };
   const removeDelivery = (id: string) => {
     setDeliveries((current) => current.filter((item) => item.id !== id));
-    setSelectedDeliveries((current) => current.filter((item) => item.id !== id));
-    setEditingDelivery((current) => current?.id === id ? null : current);
+    setSelectedDeliveries((current) =>
+      current.filter((item) => item.id !== id),
+    );
+    setEditingDelivery((current) => (current?.id === id ? null : current));
   };
 
   return (
@@ -113,7 +150,10 @@ export default function CampaignsClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setCreating(true); void load(); }}
+                  onClick={() => {
+                    setCreating(true);
+                    void load();
+                  }}
                   className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white"
                 >
                   New campaign
@@ -131,33 +171,68 @@ export default function CampaignsClient({
             </button>
           </div>
         </div>
-        {creating && canEdit && <CampaignCreationDialog onClose={closeCreation}>
-        {!options ? <div className="p-6" role="status">
-          <h2 id="campaign-creation-title" className="text-lg font-semibold">New campaign</h2>
-          <p className="mt-2 text-sm text-muted">Loading campaign options…</p>
-          <div className="mt-4 flex gap-3"><button type="button" className="underline" onClick={() => void load()}>Retry</button>
-          <button type="button" className="underline" onClick={closeCreation}>Cancel</button></div>
-        </div> : (
-          <CampaignForm
-            events={options.events}
-            adminUsers={options.adminUsers}
-            canPublish={canPublish}
-            onCancel={() => setCreating(false)}
-            onCreated={(campaign) => {
-              setCampaigns((current) => [campaign, ...current]);
-              if (statusFilter !== "all" && statusFilter !== "current" && statusFilter !== campaign.status) router.push("?status=all&page=1");
-              else router.refresh();
-              setSelectedCampaignId(null);
-              setCreating(false);
-            }}
-          />
-        )}</CampaignCreationDialog>}
+        {creating && canEdit && (
+          <CampaignCreationDialog onClose={closeCreation}>
+            {!options ? (
+              <div className="p-6" role="status">
+                <h2
+                  id="campaign-creation-title"
+                  className="text-lg font-semibold"
+                >
+                  New campaign
+                </h2>
+                <p className="mt-2 text-sm text-muted">
+                  Loading campaign options…
+                </p>
+                <div className="mt-4 flex gap-3">
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => void load()}
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={closeCreation}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <CampaignForm
+                events={options.events}
+                adminUsers={options.adminUsers}
+                canPublish={canPublish}
+                onCancel={() => setCreating(false)}
+                onCreated={(campaign) => {
+                  setCampaigns((current) => [campaign, ...current]);
+                  if (
+                    statusFilter !== "all" &&
+                    statusFilter !== "current" &&
+                    statusFilter !== campaign.status
+                  )
+                    router.push("?status=all&page=1");
+                  else router.refresh();
+                  setSelectedCampaignId(null);
+                  setCreating(false);
+                }}
+              />
+            )}
+          </CampaignCreationDialog>
+        )}
         <div className="flex flex-col items-start gap-5 xl:flex-row">
           <SocialPostsCalendar
-            deliveries={deliveries} refreshKey={calendarRefresh}
+            deliveries={deliveries}
+            refreshKey={calendarRefresh}
             campaignStatus={statusFilter}
             campaignId={selectedCampaignId}
-            linkedEventId={campaigns.find(campaign => campaign.id === selectedCampaignId)?.event_id ?? null}
+            linkedEventId={
+              campaigns.find((campaign) => campaign.id === selectedCampaignId)
+                ?.event_id ?? null
+            }
             canEdit={canEdit}
             canPublish={canPublish}
             canDelete={canDelete}
@@ -174,7 +249,12 @@ export default function CampaignsClient({
                 : undefined
             }
           />
-          <aside id="campaigns-sidebar" aria-label="Campaigns" hidden={campaignsCollapsed} className={`${styles.sidebar} w-full shrink-0 space-y-3 xl:sticky xl:top-18.25 xl:w-96 xl:overflow-y-auto`}>
+          <aside
+            id="campaigns-sidebar"
+            aria-label="Campaigns"
+            hidden={campaignsCollapsed}
+            className={`${styles.sidebar} w-full shrink-0 space-y-3 xl:sticky xl:top-18.25 xl:w-96 xl:overflow-y-auto`}
+          >
             <div className="flex items-center justify-between px-1">
               <h2 className="font-semibold text-ink">Campaigns</h2>
               <span className="text-xs text-muted">Newest first</span>
@@ -198,7 +278,9 @@ export default function CampaignsClient({
               </select>
             </label>
             {campaigns.length === 0 && (
-              <p className="px-1 py-4 text-sm text-muted">No campaigns match this filter.</p>
+              <p className="px-1 py-4 text-sm text-muted">
+                No campaigns match this filter.
+              </p>
             )}
             {campaigns.map((campaign) => {
               const selected = campaign.id === selectedCampaignId;
@@ -217,7 +299,13 @@ export default function CampaignsClient({
                       </p>
                     </div>
                     <span className="rounded-full bg-teal-soft px-2 py-1 text-micro font-semibold uppercase text-teal-dark">
-                      {campaign.social_campaign_approval_handoffs?.status === "pending" ? "Awaiting approval" : campaign.social_campaign_approval_handoffs?.status === "revisions_requested" ? "Revisions requested" : campaign.status}
+                      {campaign.social_campaign_approval_handoffs?.status ===
+                      "pending"
+                        ? "Awaiting approval"
+                        : campaign.social_campaign_approval_handoffs?.status ===
+                            "revisions_requested"
+                          ? "Revisions requested"
+                          : campaign.status}
                     </span>
                   </div>
                   <div className="mt-3 flex items-center justify-between">
@@ -250,9 +338,12 @@ export default function CampaignsClient({
                       )}
                       <button
                         type="button"
-                        onClick={() =>
-                          { setSelectedDeliveries([]); setPostsError(null); setPostPage(1); setSelectedCampaignId(selected ? null : campaign.id); }
-                        }
+                        onClick={() => {
+                          setSelectedDeliveries([]);
+                          setPostsError(null);
+                          setPostPage(1);
+                          setSelectedCampaignId(selected ? null : campaign.id);
+                        }}
                         className="rounded-lg bg-ink px-2.5 py-1.5 text-xs font-semibold text-white"
                       >
                         {selected ? "Clear" : "Edit posts"}
@@ -266,9 +357,28 @@ export default function CampaignsClient({
                       </p>
                       <div className="space-y-2">
                         {postsError && <p role="alert">{postsError}</p>}
-                        <nav aria-label="Campaign post pages" className="flex justify-between text-xs">
-                          <button disabled={postPage === 1} onClick={() => { setSelectedDeliveries([]); setPostPage(value => value - 1); }}>Previous</button>
-                          <button disabled={!hasMorePosts} onClick={() => { setSelectedDeliveries([]); setPostPage(value => value + 1); }}>Next</button>
+                        <nav
+                          aria-label="Campaign post pages"
+                          className="flex justify-between text-xs"
+                        >
+                          <button
+                            disabled={postPage === 1}
+                            onClick={() => {
+                              setSelectedDeliveries([]);
+                              setPostPage((value) => value - 1);
+                            }}
+                          >
+                            Previous
+                          </button>
+                          <button
+                            disabled={!hasMorePosts}
+                            onClick={() => {
+                              setSelectedDeliveries([]);
+                              setPostPage((value) => value + 1);
+                            }}
+                          >
+                            Next
+                          </button>
                         </nav>
                         {selectedDeliveries.map((delivery) => (
                           <button
@@ -285,7 +395,10 @@ export default function CampaignsClient({
                               >
                                 {CHANNEL_LABEL[delivery.channel]}
                               </span>
-                              <PostStatusBadge status={delivery.status} needsReview={delivery.needs_review} />
+                              <PostStatusBadge
+                                status={delivery.status}
+                                needsReview={delivery.needs_review}
+                              />
                             </span>
                             <span className="block mt-2 line-clamp-1 text-xs font-semibold text-ink">
                               {delivery.post_title}
@@ -306,9 +419,22 @@ export default function CampaignsClient({
                 </article>
               );
             })}
-            <nav aria-label="Campaign pages" className="flex justify-between text-sm">
-              {page > 1 ? <Link href={`?status=${statusFilter}&page=${page - 1}`}>Previous</Link> : <span />}
-              {page * 30 < total && <Link href={`?status=${statusFilter}&page=${page + 1}`}>Next</Link>}
+            <nav
+              aria-label="Campaign pages"
+              className="flex justify-between text-sm"
+            >
+              {page > 1 ? (
+                <Link href={`?status=${statusFilter}&page=${page - 1}`}>
+                  Previous
+                </Link>
+              ) : (
+                <span />
+              )}
+              {page * 30 < total && (
+                <Link href={`?status=${statusFilter}&page=${page + 1}`}>
+                  Next
+                </Link>
+              )}
             </nav>
           </aside>
         </div>
@@ -319,7 +445,10 @@ export default function CampaignsClient({
             initialDate={manualPostSeed.date}
             canPublish={canPublish}
             onClose={() => setManualPostSeed(null)}
-            onCreated={(posts) => { setDeliveries(posts); setCalendarRefresh(value => value + 1); }}
+            onCreated={(posts) => {
+              setDeliveries(posts);
+              setCalendarRefresh((value) => value + 1);
+            }}
           />
         )}
       </div>
