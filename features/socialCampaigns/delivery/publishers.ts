@@ -2,6 +2,7 @@ import { assertInstagramImageUrl, InstagramImageValidationError } from "@/featur
 import {
   getInstagramCredential,
 } from "@/features/socialCampaigns/instagram/credentials";
+import { WHATSAPP_RELINK_MESSAGE, WHATSAPP_RELINK_REQUIRED } from "../lib/whatsappDelivery";
 
 export type ClaimedDelivery = {
   delivery_id: string;
@@ -28,6 +29,7 @@ export type PublishResult = {
   providerId?: string;
   externalUrl?: string;
   error?: string;
+  code?: typeof WHATSAPP_RELINK_REQUIRED;
 };
 
 class ProviderRequestError extends Error {
@@ -157,7 +159,7 @@ async function publishInstagram(delivery: ClaimedDelivery): Promise<PublishResul
     }
     if (delivery.channel === "instagram_feed" ||delivery.channel === "instagram_story") {
       for (const item of delivery.media_items) {
-        try { await assertInstagramImageUrl(item.url); }
+        try { await assertInstagramImageUrl(item.url, delivery.channel); }
         catch (error) { return { success: false, retryable: !(error instanceof InstagramImageValidationError),
           error: error instanceof Error ? error.message : "Instagram image validation failed." }; }
       }
@@ -229,13 +231,35 @@ async function publishWhatsApp(delivery: ClaimedDelivery
           : {}),
       }),
     });
-    const payload = await jsonResponse(response);
+    const payload = (await jsonResponse(response)) ?? {};
     if (response.status !== 200 || payload.success !== true) {
       const message = typeof payload.message === "string"
         ? payload.message
         : typeof payload.raw === "string" && payload.raw
           ? payload.raw
           : `WhatsApp service returned HTTP ${response.status}.`;
+      switch (payload.code) {
+        case "WHATSAPP_SUBMISSION_UNCONFIRMED":
+          return { success: false, retryable: false, uncertain: true, error: message };
+        case WHATSAPP_RELINK_REQUIRED:
+          if (response.status === 409 && payload.retryable === false) {
+            return {
+              success: false, retryable: false, code: WHATSAPP_RELINK_REQUIRED,
+              error: `${WHATSAPP_RELINK_MESSAGE}. Publisher ID ${delivery.publisher_user_id}.`,
+            };
+          }
+          break;
+        case "WHATSAPP_RECONNECTING":
+          if (response.status === 503 && payload.retryable === true)
+            return { success: false, retryable: true, error: message };
+          break;
+        case "WHATSAPP_SUBMISSION_REJECTED":
+          if (response.status === 502 && payload.retryable === true)
+            return { success: false, retryable: true, error: message };
+          break;
+      }
+      if (payload.code != null)
+        return { success: false, retryable: false, uncertain: true, error: message };
       const unconfirmed = message.toLowerCase().includes("submission unconfirmed");
       const hasRetryDecision = payload.success !== true && typeof payload.retryable === "boolean";
       return {

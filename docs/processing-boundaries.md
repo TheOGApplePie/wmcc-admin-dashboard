@@ -29,7 +29,7 @@ The application follows database filtering and aggregation → server orchestrat
 - The complete **active** announcement rotation is the value of one reorderable form and carousel preview. Historical/scheduled records are paginated separately. Drag-and-drop updates to the displayed form stay local until the server validates and persists the complete order.
 - Dropdown catalogs contain only eligible option fields, fetched in database pages; they are needed to render the event/assignee selectors. They are not complete event/profile/auth-user records. Extremely large catalogs would benefit from server search comboboxes.
 - Calendar selection, selected-day filtering within an already fetched window, local checkbox choices, unsaved proposal previews, MIME presentation, image dimension previews, and formatting are UI-derived values. They do not determine authoritative publication, authorization, or recurrence.
-- Storage's public listing API cannot apply MIME predicates, so the backend filters each bounded listing page. A page can contain no compatible media while still exposing Load more.
+- Storage's public listing API cannot filter by MIME type or aspect ratio. The backend filters each bounded listing page and reads JPEG headers only when a ratio is selected. Folders remain visible, and a page can contain no compatible media while still exposing Load more.
 
 See [campaign platform defaults](social-platform-defaults.md) for migration 044, selective copy behavior, approval invalidation and its regression checks.
 

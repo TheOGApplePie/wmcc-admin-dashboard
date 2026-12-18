@@ -4,7 +4,7 @@ import { postStatusLabel } from "../lib/postApproval";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import toast from "react-hot-toast";
-import { createExactSocialPost, deleteSocialPost, saveExactSocialPost, reconcileSocialPost, submitPostForApproval, requestPostRevisions } from "@/actions/socialCampaigns";
+import { createExactSocialPost, deleteSocialPost, saveExactSocialPost, reconcileSocialPost, resumeWhatsAppPost, submitPostForApproval, requestPostRevisions } from "@/actions/socialCampaigns";
 import type { SocialCalendarPost, SocialCampaign, SocialPostChannel } from "@/app/schemas/socialCampaigns";
 import { scheduledAtFor } from "@/features/socialCampaigns/scheduling/slots";
 import CopyPostDetailsModal from "./CopyPostDetailsModal";
@@ -15,6 +15,7 @@ import type { z } from "zod";
 import type { CampaignPlanPostZod } from "@/app/schemas/socialCampaigns";
 import { useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
 import { useAccessibleOverlay } from "@/features/navigation/useAccessibleOverlay";
+import { WHATSAPP_RELINK_MESSAGE, WHATSAPP_RELINK_REQUIRED } from "../lib/whatsappDelivery";
 
 export type PlanningPost = z.infer<typeof CampaignPlanPostZod> & { key: string };
 
@@ -27,6 +28,12 @@ const EMPTY = (channel: SocialPostChannel): PostDraft => ({
 });
 const isVideoUrl = (url: string) => /\.(?:mp4|mov|m4v|webm)(?:\?|$)/i.test(url);
 const mediaKindFor = (channel: SocialPostChannel) => channel === "instagram_reel" || channel === "tiktok_reel" ? "video" : channel === "whatsapp" ? "image" : "instagram_image";
+
+function providerError(post: SocialCalendarPost) {
+  return post.channel === "whatsapp" && post.provider_error === WHATSAPP_RELINK_REQUIRED
+    ? WHATSAPP_RELINK_MESSAGE
+    : post.provider_error;
+}
 
 export default function ManualPostModal({
   campaigns = [],
@@ -173,7 +180,7 @@ export default function ManualPostModal({
         if (mode === "now") {
           const saved = result.data.data.post;
           if (saved.status === "sent") toast.success("Post published.");
-          else if (saved.status === "failed") toast.error(saved.provider_error || "The provider could not publish the post; review its status.");
+          else if (saved.status === "failed") toast.error(providerError(saved) || "The provider could not publish the post; review its status.");
           else toast.success(result.data.data.adjusted ? `Post scheduled at ${formatInTimeZone(saved.scheduled_at!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : result.data.data.attempted ? "Post submitted to the provider." : "Post queued; delivery is unavailable or the channel is busy.");
         } else toast.success(result.data.data.adjusted ? `Post moved to ${formatInTimeZone((result.data.data.post.scheduled_at ?? result.data.data.post.planned_at)!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : mode === "scheduled" ? "Post approved and scheduled." : result.data.data.post.status === "proposed" ? "Changes saved for approval." : "Draft saved; approval removed.");
       } else {
@@ -186,7 +193,7 @@ export default function ManualPostModal({
         if (mode === "now") {
           const saved = result.data.data.post;
           if (saved.status === "sent") toast.success("Post published.");
-          else if (saved.status === "failed") toast.error(saved.provider_error || "The provider could not publish the post; review its status.");
+          else if (saved.status === "failed") toast.error(providerError(saved) || "The provider could not publish the post; review its status.");
           else toast.success(result.data.data.adjusted ? `Post scheduled at ${formatInTimeZone(saved.scheduled_at!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : result.data.data.attempted ? "Post submitted to the provider." : "Post queued; delivery is unavailable or the channel is busy.");
         } else toast.success(result.data.data.adjusted ? `Post scheduled at ${formatInTimeZone(result.data.data.post.scheduled_at!, "America/Toronto", "MMM d, h:mm a")} due to a conflict.` : mode === "scheduled" ? "Post approved and scheduled." : "Draft saved.");
       }
@@ -219,23 +226,45 @@ export default function ManualPostModal({
     finally { setSaving(false); }
   };
   const pendingEditorLock = Boolean(delivery && !canPublish && (delivery.approval_handoff?.status === "pending" || (delivery.status === "proposed" && delivery.campaign_status === "draft")));
-  const locked = Boolean(delivery && (pendingEditorLock || delivery.reconciliation_required || ["due", "processing", "provider_processing", "sent", "skipped", "cancelled"].includes(delivery.status) || delivery.provider_processing_started_at || (delivery.status === "failed" && (delivery.retryable || delivery.next_attempt_at || delivery.external_id))));
+  const relinkRequired = delivery?.status === "failed" && !delivery.reconciliation_required &&
+    delivery.channel === "whatsapp" && delivery.provider_error === WHATSAPP_RELINK_REQUIRED;
+  const locked = Boolean(delivery && (relinkRequired || pendingEditorLock || delivery.reconciliation_required || ["due", "processing", "provider_processing", "sent", "skipped", "cancelled"].includes(delivery.status) || delivery.provider_processing_started_at || (delivery.status === "failed" && (delivery.retryable || delivery.next_attempt_at || delivery.external_id))));
+  const resumeAfterRelink = async () => {
+    if (!delivery || !window.confirm("Has the recorded publisher relinked WhatsApp and confirmed it is connected? This post will be queued for delivery.")) return;
+    setSaving(true);
+    try {
+      const result = await resumeWhatsAppPost({ id: delivery.id, version: delivery.version });
+      if (!result?.data || result.data.error) throw new Error(result?.data?.error || result?.serverError || "Unable to resume this post.");
+      if (result.data.data) onUpdated?.(result.data.data);
+      toast.success(result.data.statusText);
+      onClose();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to resume this post.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return ( <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && closeEditor()}>
       <section ref={overlayRef} role="dialog" aria-modal="true" aria-labelledby="manual-post-title" tabIndex={-1} className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-surface p-6 shadow-xl outline-none">
         <div className="mb-5 flex items-center justify-between"><div><h2 id="manual-post-title" className="text-xl font-semibold text-ink">{cancellationRequestId ? "Cancellation post" : delivery ? "Edit campaign post" : "New campaign post"}</h2><p className="text-sm text-muted">Required fields depend on the selected platform.</p></div><button type="button" onClick={closeEditor} className="px-3 py-2 text-sm text-muted">Close</button></div>
-        {locked && <p role="status" className="mb-3 text-sm text-amber-700">{pendingEditorLock ? "This post is awaiting approval. A publisher can request revisions to return it to draft." : "This post cannot be edited while publication, retry, or provider reconciliation is pending, or after completion."}</p>}
+        {locked && !relinkRequired && <p role="status" className="mb-3 text-sm text-amber-700">{pendingEditorLock ? "This post is awaiting approval. A publisher can request revisions to return it to draft." : "This post cannot be edited while publication, retry, or provider reconciliation is pending, or after completion."}</p>}
         {!canEdit && !locked && <p role="status" className="mb-3 text-sm text-muted">You have read-only access to this post.</p>}
         {delivery?.needs_review && <p className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">{delivery.review_reason ?? "Review this post's content and date before publishing."}</p>}
         {delivery && <p className="mb-3 text-sm font-semibold">Status: {postStatusLabel(delivery.status)}</p>}
         {delivery?.approval_handoff?.status === "pending" && <p className="mb-3 text-sm text-amber-800">Awaiting approval · the proposed time is reserved.</p>}
         {requestingRevisions && <div className="mb-4 rounded-xl border border-amber-300 p-3"><label className="block text-sm font-semibold">What needs to change?<textarea value={revisionMessage} onChange={event => setRevisionMessage(event.target.value)} maxLength={2000} className="mt-1 min-h-24 w-full rounded-xl border border-line p-2 font-normal" /></label><div className="mt-2 flex gap-3"><button type="button" onClick={() => setRequestingRevisions(false)}>Cancel</button><button type="button" disabled={saving || !revisionMessage.trim()} onClick={() => handoff(true)} className="rounded-lg bg-teal px-3 py-2 text-sm text-white disabled:opacity-50">Send request</button></div></div>}
         {delivery?.reconciliation_required && canPublish && <div className="mb-4 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
-          <p>Check the provider before deciding whether the post was sent. The record will not retry automatically. Do not include personal information in the evidence note.</p>
+          <p>Check {delivery.channel === "whatsapp" ? "WhatsApp" : "the provider"} before deciding whether the post was sent. The record will not retry automatically. Do not include personal information in the evidence note.</p>
           <label className="block font-semibold">Evidence checked<textarea value={evidence} onChange={(event) => setEvidence(event.target.value)} maxLength={500} className="mt-1 block w-full rounded-lg border border-line bg-white p-2 font-normal" /></label>
           <div className="flex flex-wrap gap-2"><button type="button" disabled={saving} onClick={() => reconcile("sent")} className="rounded-lg border border-teal px-3 py-2 font-semibold">Mark as sent</button><button type="button" disabled={saving} onClick={() => reconcile("draft")} className="rounded-lg border border-teal px-3 py-2 font-semibold">Confirmed not sent: reschedule</button></div>
         </div>}
-        {delivery?.status === "failed" && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><p className="font-semibold">{delivery.retryable ? `Retry pending after attempt ${delivery.attempt_count} of 3` : "Manual intervention required"}</p><p className="mt-1 text-xs">{delivery.provider_error ?? "The provider did not return an error message."}</p>{!delivery.retryable && !delivery.reconciliation_required && canPublish && <p className="mt-1 text-xs">Correct the content or configuration, then schedule the post again to start a fresh attempt cycle.</p>}</div>}
+        {relinkRequired && <div className="mb-4 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+          <p className="font-semibold">{WHATSAPP_RELINK_MESSAGE}</p>
+          <p className="break-all text-xs">Recorded publisher ID {delivery.publisher_user_id}</p>
+          {canPublish && <button type="button" disabled={saving} onClick={resumeAfterRelink} className="rounded-lg border border-teal px-3 py-2 font-semibold">Resume after relinking</button>}
+        </div>}
+        {delivery?.status === "failed" && !relinkRequired && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"><p className="font-semibold">{delivery.retryable ? delivery.attempt_count === 0 ? "Queued for delivery" : `Retry pending after attempt ${delivery.attempt_count} of 3` : "Manual intervention required"}</p>{delivery.provider_error && <p className="mt-1 text-xs">{delivery.provider_error}</p>}{!delivery.retryable && !delivery.reconciliation_required && canPublish && <p className="mt-1 text-xs">Correct the content or configuration, then schedule the post again to start a fresh attempt cycle.</p>}</div>}
         <fieldset disabled={locked || saving || !canEdit} onChange={() => setDirty(true)} className="grid gap-4 disabled:opacity-75 md:grid-cols-2">
           {!planningPost && <label className="flex flex-col gap-1 text-sm font-medium text-ink">Campaign<select value={campaignId} disabled={Boolean(delivery)} onChange={(event) => setCampaignId(event.target.value)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal">{delivery && <option value={delivery.campaign_id}>{delivery.campaign_name}</option>}<option value="">Select campaign</option>{activeCampaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.name}</option>)}</select></label>}
           <label className="flex flex-col gap-1 text-sm font-medium text-ink">Internal title<input value={title} onChange={(event) => setTitle(event.target.value)} className="rounded-xl border border-line bg-white px-3 py-2 font-normal" /></label>
@@ -250,7 +279,7 @@ export default function ManualPostModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 Media{" "}
-                <span className="font-normal text-muted">{selectedChannel === "instagram_feed" ? "Up to 10 finished 4:5 JPEGs (1080 × 1350); the first is the carousel cover." : selectedChannel === "instagram_story" ? "One finished 4:5 JPEG (1080 × 1350). Include all text in the image." : selectedChannel === "instagram_reel" ? "One MP4 video. 3 seconds–15 minutes; 9:16 recommended." : selectedChannel === "whatsapp" ? "Optional: one JPEG poster. No aspect ratio requirement. Put links directly in your message." : "Required to schedule except WhatsApp"}</span>
+                <span className="font-normal text-muted">{selectedChannel === "instagram_feed" ? "Up to 10 finished 4:5 JPEGs (1080 × 1350); the first is the carousel cover." : selectedChannel === "instagram_story" ? "One 9:16 JPEG (1080 × 1920). You can create one from a 4:5 poster in the media picker." : selectedChannel === "instagram_reel" ? "One MP4 video. 3 seconds–15 minutes; 9:16 recommended." : selectedChannel === "whatsapp" ? "Optional: one JPEG poster. No aspect ratio requirement. Put links directly in your message." : "Required to schedule except WhatsApp"}</span>
               </div>
               {canEdit && <button type="button" disabled={!selectedChannel} onClick={() => setMediaPickerOpen(true)} className="rounded-lg border border-teal px-3 py-2 text-xs font-semibold text-teal disabled:opacity-40">Choose from Storage</button>}
             </div>

@@ -1,10 +1,12 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { createSafeActionClient } from "next-safe-action";
 import { requirePermission } from "@/utils/permissions";
 import { createServiceClient } from "@/utils/supabase/serviceRole";
 import { ok, fail } from "@/utils/actionResponse";
+import { createInstagramStoryImage, readInstagramImage, readStorageImageRatio } from "@/features/socialCampaigns/instagram/imageValidation";
 
 const ListStorageZod = z.object({
   context: z.enum(["social", "announcements", "events"]),
@@ -27,13 +29,12 @@ const ListStorageZod = z.object({
 const actionClient = createSafeActionClient();
 
 export const listStorageMedia = actionClient
-  .inputSchema(ListStorageZod)
+  .inputSchema(ListStorageZod.extend({ aspectRatio: z.enum(["4:5", "9:16"]).optional() }))
   .action(async ({ parsedInput }) => {
     try {
       await requirePermission(parsedInput.context, "edit");
-      const service = createServiceClient();
-      const { data, error } = await service.storage
-        .from(parsedInput.bucket)
+      const storage = createServiceClient().storage.from(parsedInput.bucket);
+      const { data, error } = await storage
         .list(parsedInput.prefix, {
           limit: 60,
           offset: parsedInput.offset,
@@ -51,12 +52,11 @@ export const listStorageMedia = actionClient
           name: entry.name,
           path,
           isFolder,
-          mimeType: isFolder ? null : String(entry.metadata?.mimetype ?? ""),
+          mimeType: isFolder ? null : String(entry.metadata?.mimetype ?? "").toLowerCase(),
           size: isFolder ? null : Number(entry.metadata?.size ?? 0),
           url: isFolder
             ? null
-            : service.storage.from(parsedInput.bucket).getPublicUrl(path).data
-                .publicUrl,
+            : storage.getPublicUrl(path).data.publicUrl,
         };
       });
       const visible = entries.filter((entry) => {
@@ -78,7 +78,24 @@ export const listStorageMedia = actionClient
         if (parsedInput.mediaKind === "video") return mime === "video/mp4";
         return ["image/jpeg", "image/jpg", "video/mp4"].includes(mime ?? "");
       });
-      return ok({ entries: visible, hasMore: entries.length === 60 });
+      const { aspectRatio } = parsedInput;
+      if (!aspectRatio) return ok({ entries: visible, hasMore: entries.length === 60 });
+
+      const signal = AbortSignal.timeout(12_000);
+      const matching: typeof visible = [];
+      for (let offset = 0; offset < visible.length; offset += 8) {
+        const batch = await Promise.all(visible.slice(offset, offset + 8).map(async (entry) => {
+          if (entry.isFolder) return entry;
+          const isJpeg = entry.mimeType
+            ? ["image/jpeg", "image/jpg"].includes(entry.mimeType)
+            : /\.jpe?g$/i.test(entry.name);
+          if (parsedInput.bucket !== "event-posters" || !entry.url || !isJpeg)
+            return null;
+          return await readStorageImageRatio(entry.url, signal) === aspectRatio ? entry : null;
+        }));
+        matching.push(...batch.filter((entry) => entry !== null));
+      }
+      return ok({ entries: matching, hasMore: entries.length === 60 });
     } catch (error) {
       return fail(
         error instanceof Error ? error.message : String(error),
@@ -164,5 +181,26 @@ export const prepareStorageUpload = actionClient
       return fail(
         error instanceof Error ? error.message : "Unable to prepare upload.",
       );
+    }
+  });
+
+export const prepareInstagramStory = actionClient
+  .inputSchema(z.object({ sourceUrl: z.url().max(2048) }))
+  .action(async ({ parsedInput: { sourceUrl } }) => {
+    try {
+      await requirePermission("social", "edit");
+      const story = await createInstagramStoryImage(await readInstagramImage(sourceUrl));
+      const digest = createHash("sha256").update(story).digest("hex");
+      const path = `public/instagram-stories/story-${digest}.jpg`;
+      const storage = createServiceClient().storage.from("event-posters");
+      const { error } = await storage.upload(path, story, {
+        contentType: "image/jpeg",
+        upsert: false,
+      });
+      if (error && error.status !== 409 && error.statusCode !== "409" && error.statusCode !== "Duplicate")
+        throw new Error(error.message);
+      return ok({ url: storage.getPublicUrl(path).data.publicUrl });
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : "Unable to create the Story image.");
     }
   });

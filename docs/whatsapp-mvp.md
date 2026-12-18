@@ -56,7 +56,7 @@ random server-only token in both services. Pairing continues to use the user's
 Supabase token. `CRON_SECRET` is a separate credential used by the Lightsail
 scheduler to call the CMS cron routes. Never send either server token to the browser.
 
-The sender requires `PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to call
+The sender uses its own `PUBLIC_SUPABASE_URL` and server credential to call
 `get_whatsapp_publisher(p_user_id)`. This service-only RPC checks the user's current
 active status, canonical `social.publish` permission, and paired account. The
 sender also checks that the connected session's normalized JID matches that account.
@@ -87,6 +87,11 @@ waits for a later run. Confirm the hosting plan supports the requested runtime
 before enabling delivery.
 
 ## Deployment
+
+Apply migration `084_whatsapp_relink_resume.sql` to test or deploy scheduled
+post resume after relinking and WhatsApp retry delays. The connection check
+uses the existing account ownership migration 035. Apply 084 before the
+email rollout migrations 085–093.
 
 1. Apply migration 036 with the worker paused.
 2. Configure the shared `WHATSAPP_API_TOKEN` in the CMS and sender environments.

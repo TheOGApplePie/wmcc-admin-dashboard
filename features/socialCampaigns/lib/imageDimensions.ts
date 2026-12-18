@@ -1,12 +1,18 @@
 export type InstagramImageRatio = "4:5" | "9:16";
 
+export function imageRatio(width: number, height: number): InstagramImageRatio | null {
+  if (width <= 0 || height <= 0) return null;
+  if (width * 5 === height * 4) return "4:5";
+  if (width * 16 === height * 9) return "9:16";
+  return null;
+}
+
 export function assertImageRatio(
   width: number,
   height: number,
   ratio: InstagramImageRatio,
 ) {
-  const [x, y] = ratio === "4:5" ? [4, 5] : [9, 16];
-  if (!width || !height || width * y !== height * x) {
+  if (imageRatio(width, height) !== ratio) {
     throw new Error(
       `Choose a ${ratio} JPEG, such as ${ratio === "4:5" ? "1080 × 1350" : "1080 × 1920"}. This image is ${width} × ${height}.`,
     );
