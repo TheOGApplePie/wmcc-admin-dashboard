@@ -66,7 +66,7 @@ export async function assertSocialMediaSelection(
       );
     }
     if (requiresImage)
-      await assertInstagramImageUrl(item.url);
+      await assertInstagramImageUrl(item.url, channel);
     if (
       channel === "whatsapp" &&
       (bucket !== "event-posters" ||

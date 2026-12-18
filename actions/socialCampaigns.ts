@@ -1354,6 +1354,27 @@ export const archiveSocialCampaign = actionClient
     }
   });
 
+export const resumeWhatsAppPost = actionClient
+  .inputSchema(z.object({ id: z.uuid(), version: z.number().int().positive() }))
+  .action(async ({ parsedInput }) => {
+    try {
+      const { supabase } = await requirePermission("social", "publish");
+      const { error } = await supabase.rpc("resume_whatsapp_post_after_relink", {
+        p_id: parsedInput.id, p_version: parsedInput.version,
+      });
+      if (error?.code === "40001") return clientFail("This post changed. Reload and try again.");
+      if (error) throw new Error(error.message);
+      revalidatePath(REVALIDATE);
+      try {
+        return ok(await readCalendarPost(supabase, parsedInput.id), "WhatsApp post queued for delivery.");
+      } catch {
+        return ok(null, "WhatsApp post queued for delivery. Reload the calendar to see the result.");
+      }
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : "Unable to resume this WhatsApp post.");
+    }
+  });
+
 export const reconcileSocialPost = actionClient
   .inputSchema(z.object({ id: z.uuid(), version: z.number().int().positive(), outcome: z.enum(["sent", "draft"]), evidence: z.string().trim().min(5).max(500) }))
   .action(async ({ parsedInput }) => {

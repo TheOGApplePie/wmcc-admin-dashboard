@@ -4,8 +4,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
 import StorageUploadButton from "./StorageUploadButton";
 import toast from "react-hot-toast";
-import { checkImageUrlRatio } from "@/features/socialCampaigns/lib/imageDimensions";
-import { listStorageMedia } from "@/actions/storageMedia";
+import { checkImageUrlRatio, type InstagramImageRatio } from "@/features/socialCampaigns/lib/imageDimensions";
+import { listStorageMedia, prepareInstagramStory } from "@/actions/storageMedia";
 
 type Bucket = "event-posters" | "videos";
 type MediaKind = "image" | "instagram_image" | "video" | "image_or_video";
@@ -222,18 +222,26 @@ export default function StorageMediaPicker({
   const [prefix, setPrefix] = useState("public");
   const [entries, setEntries] = useState<StorageEntry[]>([]);
   const [selected, setSelected] = useState(selectedUrls);
+  const [optionalRatio, setOptionalRatio] = useState<InstagramImageRatio>();
+  const [choosingStorySource, setChoosingStorySource] = useState(false);
+  const [storySource, setStorySource] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [preparingStory, setPreparingStory] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const busy = uploading || preparingStory;
+  const requiredRatio = instagramStory ? "9:16" : instagramPortrait ? "4:5" : undefined;
+  const aspectRatio = bucket === "videos" ? undefined : choosingStorySource ? "4:5" : requiredRatio ?? optionalRatio;
+  const visibleSelection = choosingStorySource ? (storySource ? [storySource] : []) : selected;
 
   useEffect(() => {
     let active = true;
-    listStorageMedia({ context, bucket, prefix, offset, search, mediaKind })
+    listStorageMedia({ context, bucket, prefix, offset, search, mediaKind, aspectRatio })
       .then((result) => {
         if (!active) return;
         setLoading(false);
@@ -269,10 +277,18 @@ export default function StorageMediaPicker({
     return () => {
       active = false;
     };
-  }, [context, bucket, offset, prefix, refreshVersion, search, mediaKind]);
+  }, [context, bucket, offset, prefix, refreshVersion, search, mediaKind, aspectRatio]);
+
+  const resetPage = () => {
+    setLoadError(null);
+    setLoading(true);
+    setLoadingMore(false);
+    setHasMore(false);
+    setOffset(0);
+  };
 
   const openFolder = (nextPrefix: string) => {
-    if (uploading) return;
+    if (busy) return;
     setLoadError(null);
     setLoading(true);
     setSearch("");
@@ -298,11 +314,45 @@ export default function StorageMediaPicker({
     setSelected([...selected, url]);
   };
 
+  const createStory = async () => {
+    if (busy || !storySource) return;
+    setPreparingStory(true);
+    try {
+      const result = await prepareInstagramStory({ sourceUrl: storySource });
+      if (!result?.data?.data) throw new Error(result?.data?.error || result?.serverError || "Unable to create the Story image.");
+      setSelected([result.data.data.url]);
+      setChoosingStorySource(false);
+      setStorySource(undefined);
+      resetPage();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to create the Story image.");
+    } finally {
+      setPreparingStory(false);
+    }
+  };
+
+  const confirmSelection = async () => {
+    if (busy || choosingStorySource || !selected[0]) return;
+    if (aspectRatio) {
+      setPreparingStory(true);
+      try {
+        await Promise.all(selected.map(url => checkImageUrlRatio(url, aspectRatio)));
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Unable to verify the selected images.");
+        return;
+      } finally {
+        setPreparingStory(false);
+      }
+    }
+    onChange(selected);
+    onClose();
+  };
+
   return (
     <dialog
       ref={dialogRef}
       onCancel={(event) => {
-        if (uploading) event.preventDefault();
+        if (busy) event.preventDefault();
         else onClose();
       }}
       aria-labelledby={titleId}
@@ -315,8 +365,10 @@ export default function StorageMediaPicker({
               Choose from Supabase Storage
             </h2>
             <p className="text-xs text-muted">
-              {instagramStory
-                ? "JPG/JPEG only · 4:5 aspect ratio, such as 1080 × 1350. Include all text in the image."
+              {choosingStorySource
+                ? "Choose a 4:5 JPEG to center on a 9:16 Story canvas."
+                : instagramStory
+                  ? "Choose a 9:16 JPEG or create one from a 4:5 JPEG. Include all text in the image."
                 : instagramPortrait
                   ? "JPG/JPEG only · 4:5 aspect ratio, such as 1080 × 1350. Applies to every carousel image."
                   : selectionHint(mediaKind, maximum)}
@@ -324,7 +376,7 @@ export default function StorageMediaPicker({
           </div>
           <select
             aria-label="Media bucket"
-            disabled={uploading || mediaKind !== "image_or_video"}
+            disabled={busy || mediaKind !== "image_or_video"}
             value={bucket}
             onChange={(event) => {
               setLoadError(null);
@@ -333,6 +385,7 @@ export default function StorageMediaPicker({
               setOffset(0);
               setBucket(event.target.value as Bucket);
               setPrefix("public");
+              setSelected([]);
             }}
             className="rounded-lg border border-line bg-white px-3 py-2 text-sm"
           >
@@ -353,18 +406,48 @@ export default function StorageMediaPicker({
           />
           <button
             type="button"
-            disabled={uploading}
+            disabled={busy}
             onClick={onClose}
             className="rounded-lg border border-line px-3 py-2 text-sm"
           >
             Close
           </button>
         </header>
+        {bucket === "event-posters" && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 text-sm" role="group" aria-label="Image aspect ratio">
+            <span className="text-muted">Aspect ratio</span>
+            {requiredRatio ? (
+              <span className="rounded-md border border-teal px-2 py-1 font-semibold text-teal-dark">
+                {aspectRatio} required {choosingStorySource ? "for the source" : "for this format"}
+              </span>
+            ) : (["4:5", "9:16"] as const).map(ratio => (
+              <button key={ratio} type="button" aria-pressed={aspectRatio === ratio} disabled={busy}
+                className={`rounded-md border px-2 py-1 ${aspectRatio === ratio ? "border-teal font-semibold text-teal-dark" : "border-line"}`}
+                onClick={() => {
+                  setOptionalRatio(current => current === ratio ? undefined : ratio);
+                  setSelected([]);
+                  resetPage();
+                }}>
+                {ratio}
+              </button>
+            ))}
+            {instagramStory && (
+              <button type="button" disabled={busy} className="ml-auto rounded-md border border-line px-2 py-1"
+                onClick={() => {
+                  setChoosingStorySource(current => !current);
+                  setStorySource(undefined);
+                  resetPage();
+                }}>
+                {choosingStorySource ? "Back to 9:16 Stories" : "Create from a 4:5 image"}
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-xs text-muted">
           <button
             type="button"
             disabled={
-              uploading || !prefix || (whatsappPoster && prefix === "public")
+              busy || !prefix || (whatsappPoster && prefix === "public")
             }
             onClick={() => openFolder(parentFolder(prefix))}
             className="rounded-md border border-line px-2 py-1 disabled:opacity-40"
@@ -373,14 +456,13 @@ export default function StorageMediaPicker({
           </button>
           <span className="truncate">/{prefix}</span>
         </div>
-        <div className="border-b border-line px-4 py-3">
+        <fieldset disabled={preparingStory} className="border-b border-line px-4 py-3">
           <StorageUploadButton
             context={context}
             bucket={bucket}
             prefix={prefix}
             mediaKind={mediaKind}
-            instagramPortrait={instagramPortrait}
-            instagramStory={instagramStory}
+            aspectRatio={aspectRatio}
             uploading={uploading}
             onUploading={setUploading}
             onUploaded={(url) => {
@@ -389,6 +471,10 @@ export default function StorageMediaPicker({
               setOffset(0);
               setLoading(true);
               setRefreshVersion((version) => version + 1);
+              if (choosingStorySource) {
+                setStorySource(url);
+                return;
+              }
               setSelected((current) => {
                 if (maximum === 1) return [url];
                 if (current.length < maximum) return [...current, url];
@@ -400,7 +486,7 @@ export default function StorageMediaPicker({
             Uploads are saved to {bucket}/{prefix} immediately, even if you
             cancel this picker.
           </p>
-        </div>
+        </fieldset>
         <div
           className="min-h-64 flex-1 overflow-y-auto p-4"
           aria-busy={loading || loadingMore}
@@ -409,7 +495,7 @@ export default function StorageMediaPicker({
             loading={loading}
             error={loadError}
             entries={visible}
-            selected={selected}
+            selected={visibleSelection}
             searching={Boolean(search.trim())}
             hasMore={hasMore}
             onClearSearch={() => {
@@ -419,22 +505,9 @@ export default function StorageMediaPicker({
             }}
             onOpenFolder={openFolder}
             onSelect={(url) => {
-              if (
-                (!instagramPortrait && !instagramStory) ||
-                selected.includes(url)
-              ) {
-                toggle(url);
-                return;
-              }
-              void checkImageUrlRatio(url, "4:5")
-                .then(() => toggle(url))
-                .catch((error) =>
-                  toast.error(
-                    error instanceof Error
-                      ? error.message
-                      : "Unable to read image dimensions.",
-                  ),
-                );
+              if (busy) return;
+              if (choosingStorySource) setStorySource(current => current === url ? undefined : url);
+              else toggle(url);
             }}
             onRetry={() => {
               setLoadError(null);
@@ -446,7 +519,7 @@ export default function StorageMediaPicker({
             <div className="mt-4 text-center">
               <button
                 type="button"
-                disabled={uploading || loadingMore}
+                disabled={busy || loadingMore}
                 onClick={() => {
                   setLoadingMore(true);
                   setOffset((value) => value + 60);
@@ -463,27 +536,28 @@ export default function StorageMediaPicker({
             </p>
           )}
         </div>
-        <footer className="flex items-center justify-between gap-3 border-t border-line p-4">
-          <p role="status" className="text-sm text-muted">
-            {selected.length} of {maximum} selected
-          </p>
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line p-4">
+          {instagramStory && visibleSelection[0] ? (
+            <div className="flex items-center gap-3">
+              <div className="relative h-24 w-[54px] overflow-hidden rounded bg-canvas">
+                <Image src={visibleSelection[0]} alt="Selected Story image preview" fill sizes="54px" className="object-contain" />
+              </div>
+              {preparingStory && <p role="status" className="text-xs text-muted">Preparing Story image…</p>}
+            </div>
+          ) : <p role="status" className="text-sm text-muted">{visibleSelection.length} of {maximum} selected</p>}
           <button
             type="button"
             disabled={
-              uploading ||
+              busy ||
               loading ||
               loadingMore ||
               Boolean(loadError) ||
-              selected.length === 0
+              visibleSelection.length === 0
             }
-            onClick={() => {
-              if (selected.length === 0) return;
-              onChange(selected);
-              onClose();
-            }}
+            onClick={() => void (choosingStorySource ? createStory() : confirmSelection())}
             className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Use selected media
+            {choosingStorySource ? "Create 9:16 Story" : "Use selected media"}
           </button>
         </footer>
       </div>

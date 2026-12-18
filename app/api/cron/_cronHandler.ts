@@ -147,7 +147,7 @@ export async function runDeliveryCron(req: NextRequest, onlyPostId?: string): Pr
           p_success: result.success,
           p_provider_post_id: result.providerId ?? null,
           p_external_url: result.externalUrl ?? null,
-          p_error: result.error ?? null,
+          p_error: result.code ?? result.error ?? null,
           p_retryable: result.retryable ?? false,
         },
       );
