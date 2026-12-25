@@ -52,22 +52,6 @@ export async function readCalendarPosts(supabase: SupabaseClient, input: z.outpu
   if (input.platform !== "all")
     query = query.eq("schedule_platform", input.platform);
   if (input.status !== "all") query = query.eq("status", input.status);
-  if (input.copySourceId || input.copyTargets) {
-    const { data: allowed, error: permissionError } = await supabase.rpc(
-      "has_perm",
-      { p_module: "social", p_action: "publish" },
-    );
-    if (permissionError) throw new Error(permissionError.message);
-    query = query
-      .not("social_campaigns.status", "in", "(archived,completed)");
-    if (input.copySourceId) query = query.neq("id", input.copySourceId);
-    query = query.is("provider_processing_started_at", null);
-    query = allowed
-      ? query.or(
-          `status.in.(draft,proposed),and(status.eq.failed,retryable.eq.false,next_attempt_at.is.null,external_id.is.null),and(status.eq.scheduled,scheduled_at.gt.${new Date().toISOString()})`,
-        )
-      : query.or("status.in.(draft,proposed),and(status.eq.failed,retryable.eq.false,next_attempt_at.is.null,external_id.is.null)");
-  }
   // Default reads are bounded to the current calendar month, including its grid padding.
   // Campaign-specific lists are separately paginated and include unscheduled drafts.
   if (!input.campaignId && !input.from && !input.through) {

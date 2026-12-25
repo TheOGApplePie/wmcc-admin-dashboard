@@ -1,6 +1,7 @@
 "use client";
 
 import { useCampaignEditorOptions } from "./useCampaignEditorOptions";
+import ApplyDefaultImagesDialog from "./ApplyDefaultImagesDialog";
 import PlatformDefaultFields from "./PlatformDefaultFields";
 import CopyPostDetailsModal from "./CopyPostDetailsModal";
 import { useRouter } from "next/navigation";
@@ -9,12 +10,11 @@ import toast from "react-hot-toast";
 import { updateSocialCampaign } from "@/actions/socialCampaigns";
 import { UpdateCampaignZod } from "@/app/schemas/socialCampaigns";
 import { useNavigationGuard } from "@/features/navigation/UnsavedChangesProvider";
-import { defaultForChannel } from "../lib/platformDefaults";
+import { changedDefaultImages, defaultForChannel } from "../lib/platformDefaults";
 import type {
   SocialCampaign,
   SocialPostChannel,
   PlatformDefaults,
-  SocialCalendarPost,
 } from "@/app/schemas/socialCampaigns";
 
 const CHANNELS: Array<{ value: SocialPostChannel; label: string }> = [
@@ -29,14 +29,10 @@ export default function CampaignSettingsForm({
   campaign,
   canEdit,
   canPublish,
-  onSaved,
-  onPostsCopied,
 }: Readonly<{
   campaign: SocialCampaign;
   canEdit: boolean;
   canPublish: boolean;
-  onSaved: (campaign: SocialCampaign) => void;
-  onPostsCopied: (posts: SocialCalendarPost[]) => void;
 }>) {
   const [form, setForm] = useState(campaign);
   const [baseline, setBaseline] = useState(() => JSON.stringify(campaign));
@@ -48,10 +44,14 @@ export default function CampaignSettingsForm({
     if (initialized) setBaseline(current => JSON.stringify({ ...JSON.parse(current), platform_defaults: value }));
   }, []);
   const [saving, setSaving] = useState(false);
+  const [confirmImages, setConfirmImages] = useState(false);
   const register = useNavigationGuard()?.register;
   const dirty = JSON.stringify(form) !== baseline;
   const editable = canEdit && campaign.status !== "archived" && !(campaign.social_campaign_approval_handoffs?.status === "pending" && !canPublish);
   const mayChangePolicy = campaign.social_campaign_approval_handoffs?.status !== "pending" && (campaign.status !== "active" || canPublish);
+  const savedDefaults = JSON.parse(baseline) as SocialCampaign;
+  const hasChangedImages = editable && mayChangePolicy && savedDefaults.event_id === form.event_id
+    && changedDefaultImages(savedDefaults.platform_defaults, form.platform_defaults).length > 0;
   useEffect(() => {
     register?.("campaign-settings", { dirty, busy: saving, discard: () => {} });
     return () => register?.("campaign-settings", null);
@@ -69,13 +69,14 @@ export default function CampaignSettingsForm({
         ? current.default_channels.filter((item) => item !== channel)
         : [...current.default_channels, channel],
     }));
-  const save = async () => {
+  const save = async (applyToScheduled: boolean) => {
     setSaving(true);
     try {
       const input = {
         id: form.id,
         version: form.version,
         platform_defaults: form.platform_defaults,
+        apply_to_scheduled: hasChangedImages && applyToScheduled,
         name: form.name,
         description: form.description,
         event_id: form.event_id,
@@ -83,7 +84,6 @@ export default function CampaignSettingsForm({
         ends_on: form.ends_on,
         default_channels: form.default_channels,
         default_assigned_to: form.default_assigned_to,
-        launch_occurrence_at: form.launch_occurrence_at,
         status: form.status,
       };
       const validation = UpdateCampaignZod.safeParse(input);
@@ -92,10 +92,13 @@ export default function CampaignSettingsForm({
       setSaving(false);
       if (result?.data?.error) return toast.error(result.data.error);
       if (!result?.data?.data) return toast.error(result?.serverError || "Could not save settings. Reload if another administrator changed this campaign.");
-      setBaseline(JSON.stringify(result.data.data));
-      setForm(result.data.data);
-      onSaved(result.data.data);
-      toast.success("Campaign settings updated.");
+      const { campaign: saved, updatedPosts } = result.data.data;
+      setBaseline(JSON.stringify(saved));
+      setForm(saved);
+      router.refresh();
+      toast.success(input.apply_to_scheduled
+        ? `Campaign settings saved. Scheduled post images updated: ${updatedPosts}.`
+        : "Campaign settings updated.");
     } catch {
       toast.error("Could not save settings. Your edits are retained.");
     } finally {
@@ -273,7 +276,7 @@ export default function CampaignSettingsForm({
             <button
               type="button"
               disabled={saving || (mayChangePolicy && !defaultsReady) || !form.name.trim()}
-              onClick={save}
+              onClick={() => { if (hasChangedImages) setConfirmImages(true); else void save(false); }}
               className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
               {saving ? "Saving…" : "Save settings"}
@@ -281,11 +284,14 @@ export default function CampaignSettingsForm({
           )}
         </div>
       </div>
+      {confirmImages && <ApplyDefaultImagesDialog canPublish={canPublish}
+        onCancel={() => setConfirmImages(false)}
+        onDecide={apply => { setConfirmImages(false); void save(apply); }} />}
       {copyPlatform && form.platform_defaults?.[copyPlatform] && <CopyPostDetailsModal
         source={{campaign_id:form.id,post_title:`${copyPlatform} defaults`,channel:copyPlatform === "instagram" ? "instagram_feed" : copyPlatform === "tiktok" ? "tiktok_reel" : copyPlatform}}
         platform={copyPlatform.startsWith("instagram") ? "instagram" : copyPlatform.startsWith("tiktok") ? "tiktok" : "whatsapp"} canPublish={canPublish}
         details={{caption:form.platform_defaults[copyPlatform]!.message,media_items:form.platform_defaults[copyPlatform]!.poster ? [form.platform_defaults[copyPlatform]!.poster!] : [],hashtags:[]}}
-        onClose={() => setCopyPlatform(null)} onCopied={posts => {onPostsCopied(posts); setCopyPlatform(null); router.refresh(); toast.success("Content copied. Posts require approval.");}} />}
+        onClose={() => setCopyPlatform(null)} onCopied={() => { setCopyPlatform(null); router.refresh(); toast.success("Content copied. Posts require approval.");}} />}
     </section>
   );
 }

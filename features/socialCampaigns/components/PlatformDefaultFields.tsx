@@ -32,7 +32,7 @@ export default function PlatformDefaultFields({ value, eventId, channels, onChan
   }, [eventId, initialized, onChange, onReady, retry]);
   const platforms = CHANNELS.filter(channel => channels.includes(channel.value));
   return <div className="space-y-4 md:col-span-2">
-    <p className="text-sm text-muted">Defaults apply to newly generated posts. Existing posts change only when you choose Copy to posts. Reels require a video.</p>
+    <p className="text-sm text-muted">Defaults apply to newly generated posts. Use Copy to posts to update selected posts. Reels require a video.</p>
     {!initialized && <p role="status">Loading event poster and message…</p>}
     {error && <p role="alert">{error} <button type="button" onClick={() => { setError(""); setRetry(current => current + 1); }}>Retry</button></p>}
     {initialized && platforms.map(({ value: platform, label }) => {

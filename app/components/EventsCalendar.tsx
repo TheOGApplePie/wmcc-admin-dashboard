@@ -1,7 +1,7 @@
 "use client";
 
 import { type Event } from "@/app/schemas/events";
-import { torontoDate } from "@/app/utils/date";
+import { EVENT_TIME_ZONE, formatDateTimeLocal } from "@/app/utils/date";
 import { CalendarToolbar } from "@/features/events/components/CalendarToolbar";
 import { EmptyCalendarState } from "@/features/events/components/EmptyCalendarState";
 import { useCalendarEvents } from "@/features/events/hooks/useCalendarEvents";
@@ -26,6 +26,7 @@ import { useEffect, useMemo, useState } from "react";
 import { EventDetailsPanel } from "../../features/events/components/EventDetailsPanel";
 import styles from "./EventsCalendar.module.css";
 import { CALENDAR_VISIBLE_EVENTS_PER_DAY } from "@/features/events/constants";
+import { useCan } from "@/store/hooks";
 
 const CALENDAR_PLUGINS = [
   themePlugin,
@@ -34,42 +35,43 @@ const CALENDAR_PLUGINS = [
   interactionPlugin,
 ];
 
+function eventsOnDay(events: Event[], date: string) {
+  const start = fromZonedTime(`${date}T00:00:00`, EVENT_TIME_ZONE);
+  const nextDate = new Date(`${date}T00:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const end = fromZonedTime(
+    `${nextDate.toISOString().slice(0, 10)}T00:00:00`,
+    EVENT_TIME_ZONE,
+  );
+  return events.filter((event) =>
+    new Date(event.start_date) < end && new Date(event.end_date) > start,
+  );
+}
+
 export default function EventsCalendar() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [detailsCollapsed, setDetailsCollapsed] = useState(true);
   const [calendarOccurrences, setCalendarOccurrences] = useState<Event[]>([]);
   const router = useRouter();
+  const canEdit = useCan("events.edit");
   const [isCalendarReady, setIsCalendarReady] = useState(false);
   const controller = useCalendarController();
   const { events, error, isLoading, changeRange, reload } = useCalendarEvents();
 
-  const openEditModal = (event: Event) =>
+  const openEvent = (event: Event) =>
     router.push(`/dashboard/events/${event.id}`);
-  const openAddModal = () => router.push("/dashboard/events/new");
+  const openNewEvent = () => router.push("/dashboard/events/new");
 
   const selectEvent = (info: EventClickInfo) => {
-    const event = eventFromCalendarClick(info);
-    setSelectedDay(torontoDate(event.start_date));
+    openEvent(eventFromCalendarClick(info));
   };
 
   const selectedEvents = useMemo(() => {
     if (!selectedDay) return [];
-    const dateStr = selectedDay;
-    const start = fromZonedTime(`${dateStr}T00:00:00`, "America/Toronto");
-    const nextDate = new Date(`${dateStr}T00:00:00Z`);
-    nextDate.setUTCDate(nextDate.getUTCDate() + 1);
-    const nextDateStr = nextDate.toISOString().slice(0, 10);
-    const end = fromZonedTime(`${nextDateStr}T00:00:00`, "America/Toronto");
-    return calendarOccurrences
-      .filter((event) => {
-        const eventStart = new Date(event.start_date);
-        const eventEnd = new Date(event.end_date);
-        return eventStart < end && eventEnd > start;
-      })
-      .sort(
-        (a, b) =>
-          new Date(a.start_date).getTime() - new Date(b.start_date).getTime(),
-      );
+    return eventsOnDay(calendarOccurrences, selectedDay).sort(
+      (a, b) =>
+        new Date(a.start_date).getTime() - new Date(b.start_date).getTime(),
+    );
   }, [calendarOccurrences, selectedDay]);
 
   const handleEventsSet = (eventApis: EventApi[]) => {
@@ -93,8 +95,20 @@ export default function EventsCalendar() {
     };
   }, [error, events, isLoading]);
 
-  const handleDateClick = (info: { dateStr: string }) =>
-    setSelectedDay(info.dateStr.slice(0, 10));
+  const handleDateClick = (info: { dateStr: string }) => {
+    if (isLoading || error || !isCalendarReady) return;
+    const date = info.dateStr.slice(0, 10);
+    if (eventsOnDay(calendarOccurrences, date).length) {
+      setSelectedDay(date);
+      setDetailsCollapsed(false);
+      return;
+    }
+    if (canEdit) {
+      const time = formatDateTimeLocal(new Date()).slice(11);
+      const params = new URLSearchParams({ date, time });
+      router.push(`/dashboard/events/new?${params}`);
+    }
+  };
 
   const handleRangeChange = (range: { start: Date; end: Date }) => {
     setIsCalendarReady(false);
@@ -115,7 +129,7 @@ export default function EventsCalendar() {
       >
         <CalendarToolbar
           controller={controller}
-          onAdd={openAddModal}
+          onAdd={openNewEvent}
           detailsCollapsed={detailsCollapsed}
           onToggleDetails={() => setDetailsCollapsed((collapsed) => !collapsed)}
         />
@@ -137,7 +151,7 @@ export default function EventsCalendar() {
         )}
 
         {isCalendarReady && !isLoading && !error && events.length === 0 && (
-          <EmptyCalendarState onAdd={openAddModal} />
+          <EmptyCalendarState onAdd={openNewEvent} />
         )}
 
         <div className="relative min-h-120" aria-busy={isCalendarBusy}>
@@ -154,7 +168,7 @@ export default function EventsCalendar() {
             plugins={CALENDAR_PLUGINS}
             initialView="dayGridMonth"
             height="auto"
-            timeZone="America/Toronto"
+            timeZone={EVENT_TIME_ZONE}
             dayCellTopInnerClass={(info) => (info.isToday ? styles.today : "")}
             fixedWeekCount={false}
             dayMaxEvents={CALENDAR_VISIBLE_EVENTS_PER_DAY}
@@ -181,7 +195,7 @@ export default function EventsCalendar() {
         </div>
         <EventDetailsPanel
           events={isCalendarBusy || error ? [] : selectedEvents}
-          onEdit={openEditModal}
+          onEdit={openEvent}
           selectedDay={selectedDay}
         />
       </aside>

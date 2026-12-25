@@ -22,3 +22,12 @@ export function contentForChannel(defaults: PlatformDefaults, channel: SocialPos
   return content ? { caption: content.message, mediaUrl: content.poster?.url ?? null, mediaAlt: content.poster?.alt_text ?? "" }
     : { caption: fallback.description ?? "", mediaUrl: fallback.poster_url ?? null, mediaAlt: fallback.poster_alt ?? "" };
 }
+
+export function changedDefaultImages(before: PlatformDefaults = {}, after: PlatformDefaults = {}) {
+  return (["instagram_feed", "instagram_story", "whatsapp"] as const).flatMap(channel => {
+    const previous = defaultForChannel(before, channel)?.poster;
+    const poster = defaultForChannel(after, channel)?.poster;
+    if (!poster || (poster.url === previous?.url && poster.alt_text === previous.alt_text)) return [];
+    return [{ channel, ...poster }];
+  });
+}
