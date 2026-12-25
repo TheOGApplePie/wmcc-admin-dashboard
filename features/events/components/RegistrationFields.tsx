@@ -6,7 +6,10 @@ export function RegistrationFields({ registration, depth = 0 }: Readonly<{
   depth?: number;
 }>) {
   if (registration === null || typeof registration !== "object") {
-    return <span className="whitespace-pre-wrap break-words">{registrationValue(registration)}</span>;
+    let display = registrationValue(registration);
+    if (registration === null) display = "Null";
+    if (registration === "") display = '""';
+    return <span className="whitespace-pre-wrap break-words">{display}</span>;
   }
   // Preserve unusually deep payloads without unbounded component recursion.
   if (depth >= 12) {
@@ -47,7 +50,7 @@ export function RegistrationFields({ registration, depth = 0 }: Readonly<{
         const grouped = value !== null && typeof value === "object";
         return (
           <div key={label} className={`min-w-0 space-y-1 ${grouped ? "sm:col-span-2" : ""}`}>
-            <dt className="break-words text-sm font-semibold text-ink">{label}</dt>
+            <dt className="break-words text-sm font-semibold text-ink">{label || "(Blank field name)"}</dt>
             <dd className={`min-w-0 text-sm ${grouped && !Array.isArray(value) ? "rounded-xl border border-line p-4" : ""}`}>
               <RegistrationFields registration={value} depth={depth + 1} />
             </dd>

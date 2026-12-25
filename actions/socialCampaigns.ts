@@ -1,5 +1,5 @@
 "use server";
-import { defaultForChannel, initializePlatformDefaults } from "@/features/socialCampaigns/lib/platformDefaults";
+import { changedDefaultImages, defaultForChannel, initializePlatformDefaults } from "@/features/socialCampaigns/lib/platformDefaults";
 import { planMilestones } from "@/features/socialCampaigns/scheduling/exactPlanning";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { formatInTimeZone } from "date-fns-tz";
@@ -41,6 +41,8 @@ import {
   type CampaignEventOption,
   type AdminUserOption,
   type SocialCampaign,
+  type PlatformDefaults,
+  type SocialPostChannel,
 } from "@/app/schemas/socialCampaigns";
 import { assertSocialMediaSelection } from "@/features/socialCampaigns/lib/validateSocialMedia";
 import { previewCampaignPlan } from "@/features/socialCampaigns/generation/previewCampaignPlan";
@@ -60,7 +62,7 @@ import {
   BulkSocialPostActionZod,
 } from "@/features/socialCampaigns/lib/postApproval";
 
-import { CopyPostDetailsZod } from "@/features/socialCampaigns/lib/copyPostDetails";
+import { COPY_TARGET_STATUSES, CopyPostDetailsZod, CopyTargetQuery, type CopyTarget } from "@/features/socialCampaigns/lib/copyPostDetails";
 
 const actionClient = createSafeActionClient();
 const REVALIDATE = "/dashboard/posts";
@@ -328,6 +330,48 @@ export const getSocialCalendarPosts = actionClient
     }
   });
 
+export const getSocialCopyTargets = actionClient
+  .inputSchema(CopyTargetQuery)
+  .action(async ({ parsedInput: input }) => {
+    try {
+      const { supabase } = await requirePermission("social", "edit");
+      const { data: canPublish, error: permissionError } = await supabase.rpc("has_perm", {
+        p_module: "social", p_action: "publish",
+      });
+      if (permissionError) throw new Error(permissionError.message);
+      const eligible = [
+        "status.in.(draft,proposed)",
+        "and(status.eq.failed,retryable.eq.false,next_attempt_at.is.null,external_id.is.null)",
+      ];
+      if (canPublish) eligible.push("and(status.eq.scheduled,scheduled_at.not.is.null)");
+
+      const pageSize = 100;
+      const offset = (input.page - 1) * pageSize;
+      let query = supabase.from("social_posts")
+        .select("id,version,title,channel,status,display_at,social_campaigns!inner(status)")
+        .eq("campaign_id", input.campaignId)
+        .gt("display_at", new Date().toISOString())
+        .not("social_campaigns.status", "in", "(archived,completed)")
+        .is("provider_processing_started_at", null)
+        .eq("reconciliation_required", false)
+        .or(eligible.join(","));
+      if (input.sourceId) query = query.neq("id", input.sourceId);
+      if (input.platform) query = query.eq("schedule_platform", input.platform);
+      if (input.status !== "all") query = query.eq("status", input.status);
+      const { data, error } = await query.order("display_at").order("id")
+        .range(offset, offset + pageSize)
+        .returns<(CopyTarget & { social_campaigns: { status: string } })[]>();
+      if (error) throw new Error(error.message);
+      const hasMore = data.length > pageSize;
+      const targets = data.slice(0, pageSize).map(({ id, version, title, channel, status, display_at }) =>
+        ({ id, version, title, channel, status, display_at }),
+      );
+      return ok({ targets, hasMore });
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : "Could not load copy targets.");
+    }
+  });
+
 export const copySocialPostDetails = actionClient
   .inputSchema(CopyPostDetailsZod)
   .action(async ({ parsedInput: input }) => {
@@ -345,7 +389,7 @@ export const copySocialPostDetails = actionClient
       }
       const { data: targets, error } = await supabase
         .from("social_posts")
-        .select("id,version,title,status,caption,media_urls,media_alt_texts,hashtags,channel,scheduled_date,time_slot,retryable,next_attempt_at,provider_processing_started_at,external_id")
+        .select("id,version,title,status,caption,media_urls,media_alt_texts,hashtags,channel,scheduled_date,time_slot,retryable,next_attempt_at,provider_processing_started_at,external_id,display_at,reconciliation_required")
         .eq("campaign_id", input.campaign_id)
         .in(
           "id",
@@ -359,10 +403,15 @@ export const copySocialPostDetails = actionClient
       const details = Object.fromEntries(
         input.fields.map((field) => [field, input.details[field]]),
       );
+      if (targets.some(target => target.status === "scheduled"))
+        await requirePermission("social", "publish");
       const verifiedMediaChannels = new Set<string>();
+      const now = Date.now();
       for (const target of targets) {
-        if (!["draft", "proposed", "scheduled", "failed"].includes(target.status) || target.provider_processing_started_at || (target.status === "failed" && (target.retryable || target.next_attempt_at || target.external_id)))
+        if (!COPY_TARGET_STATUSES.some(status => status === target.status) || target.reconciliation_required || target.provider_processing_started_at || (target.status === "failed" && (target.retryable || target.next_attempt_at || target.external_id)))
           return clientFail(`"${target.title}" can no longer be edited.`);
+        if (!target.display_at || Date.parse(target.display_at) <= now)
+          return clientFail(`"${target.title}" is no longer a future post.`);
         const merged = {
           caption: target.caption,
           media_items: target.media_urls.map((url: string, index: number) => ({
@@ -386,8 +435,6 @@ export const copySocialPostDetails = actionClient
           return clientFail(
             `"${target.title}": ${validation.error.issues[0].message} No posts were changed.`,
           );
-        if (target.status === "scheduled")
-          await requirePermission("social", "publish");
         if (
           input.fields.includes("media_items") &&
           !verifiedMediaChannels.has(target.channel)
@@ -825,8 +872,17 @@ export const resolveCampaignScheduleChanges = actionClient
     } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
   });
 
+async function scheduledDefaultImages(
+  before: PlatformDefaults, after: PlatformDefaults, validatedChannels: SocialPostChannel[],
+) {
+  const images = changedDefaultImages(before, after);
+  await Promise.all(images.filter(image => !validatedChannels.includes(image.channel))
+    .map(image => assertSocialMediaSelection(image.channel, [image])));
+  return images;
+}
+
 export const resolveCampaignEventDefaults = actionClient
-  .inputSchema(ReviewVerdictZod.extend({ choice: z.enum(["keep", "update"]) }))
+  .inputSchema(ReviewVerdictZod.extend({ choice: z.enum(["keep", "update"]), apply_to_scheduled: z.boolean().optional() }))
   .action(async ({ parsedInput }) => {
     try {
       const { supabase, user } = await requirePermission("social", "edit");
@@ -850,13 +906,20 @@ export const resolveCampaignEventDefaults = actionClient
           if (issue) return clientFail(`${channel}: ${issue} Update the defaults before applying them.`);
         }
       }
-      const { error } = await createServiceClient().rpc("resolve_social_campaign_defaults", {
-        p_actor: user.id, p_campaign_id: campaign.id, p_version: campaign.version, p_update: parsedInput.choice === "update",
+      const service = createServiceClient();
+      const args = {
+        p_actor: user.id, p_campaign_id: campaign.id, p_version: campaign.version,
         p_defaults: defaults, p_event_version: eventVersion,
-      });
-      if (error) throw new Error(error.message);
-      revalidatePath(REVALIDATE);
-      return ok(true, parsedInput.choice === "update" ? "Defaults updated." : "Existing defaults retained.");
+      };
+      const images = parsedInput.choice === "update" && parsedInput.apply_to_scheduled
+        ? await scheduledDefaultImages(campaign.platform_defaults ?? {}, defaults ?? {},
+          campaign.status === "active" ? campaign.default_channels : []) : [];
+      const result = images.length
+        ? await service.rpc("resolve_social_campaign_defaults_with_images", { ...args, p_images: images })
+        : await service.rpc("resolve_social_campaign_defaults", { ...args, p_update: parsedInput.choice === "update" });
+      if (result.error) throw new Error(result.error.message);
+      revalidatePath(REVALIDATE, "layout");
+      return ok({ updatedPosts: images.length ? Number(result.data) : 0 }, parsedInput.choice === "update" ? "Defaults updated." : "Existing defaults retained.");
     } catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
   });
 
@@ -1123,7 +1186,7 @@ export const updateSocialCampaign = actionClient
       if (parsedInput.status === "archived") {
         return clientFail("Archive campaigns through the archive action.");
       }
-      const { id, version, ...changes } = parsedInput;
+      const { id, version, apply_to_scheduled, ...changes } = parsedInput;
       const { data: existing, error: existingError } = await supabase
         .from("social_campaigns")
         .select("event_id,status,starts_on,ends_on,default_channels,platform_defaults")
@@ -1160,13 +1223,20 @@ export const updateSocialCampaign = actionClient
         const [boundary, eventSnapshot] = await Promise.all([readEventCampaignBoundary(supabase, eventId), canonicalEventSnapshot(eventId)]);
         endsAt = boundary.endsAt; hasOccurrences = boundary.hasEligibleOccurrences; snapshot = eventSnapshot;
       }
-      const { error } = await createServiceClient().rpc("save_social_campaign_settings_v2", {
+      const args = {
         p_actor: user.id, p_id: id, p_version: version, p_fields: changes, p_event_version: eventVersion,
         p_schedules: schedules, p_event_snapshot: snapshot, p_ends_at: endsAt, p_has_occurrences: hasOccurrences,
-      });
-      if (error) throw new Error(error.message);
-      revalidatePath(REVALIDATE);
-      return ok(await readCampaign(supabase, id), "Campaign updated.");
+      };
+      const images = apply_to_scheduled && !eventChanged
+        ? await scheduledDefaultImages(existing.platform_defaults ?? {}, changes.platform_defaults ?? {},
+          existing.status === "active" && policyChanged && eventId ? changes.default_channels : []) : [];
+      const service = createServiceClient();
+      const result = images.length
+        ? await service.rpc("save_social_campaign_settings_with_images", { ...args, p_images: images })
+        : await service.rpc("save_social_campaign_settings_v2", args);
+      if (result.error) throw new Error(result.error.message);
+      revalidatePath(REVALIDATE, "layout");
+      return ok({ campaign: await readCampaign(supabase, id), updatedPosts: images.length ? Number(result.data) : 0 }, "Campaign updated.");
     } catch (error) {
       return fail(
         error instanceof Error ? error.message : String(error),

@@ -22,6 +22,8 @@ import ManualPostModal from "./ManualPostModal";
 import PostStatusBadge from "./PostStatusBadge";
 import WhatsAppAccountButton from "./WhatsAppAccountButton";
 
+const pageButtonClass = "rounded-lg border border-line bg-surface px-3 py-2 font-semibold text-teal transition hover:border-teal";
+
 export default function CampaignsClient({
   initialCampaigns,
   statusFilter,
@@ -362,6 +364,8 @@ export default function CampaignsClient({
                           className="flex justify-between text-xs"
                         >
                           <button
+                            type="button"
+                            className={`${pageButtonClass} disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line`}
                             disabled={postPage === 1}
                             onClick={() => {
                               setSelectedDeliveries([]);
@@ -371,6 +375,8 @@ export default function CampaignsClient({
                             Previous
                           </button>
                           <button
+                            type="button"
+                            className={`${pageButtonClass} disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line`}
                             disabled={!hasMorePosts}
                             onClick={() => {
                               setSelectedDeliveries([]);
@@ -424,14 +430,14 @@ export default function CampaignsClient({
               className="flex justify-between text-sm"
             >
               {page > 1 ? (
-                <Link href={`?status=${statusFilter}&page=${page - 1}`}>
+                <Link href={`?status=${statusFilter}&page=${page - 1}`} className={pageButtonClass}>
                   Previous
                 </Link>
               ) : (
                 <span />
               )}
               {page * 30 < total && (
-                <Link href={`?status=${statusFilter}&page=${page + 1}`}>
+                <Link href={`?status=${statusFilter}&page=${page + 1}`} className={pageButtonClass}>
                   Next
                 </Link>
               )}

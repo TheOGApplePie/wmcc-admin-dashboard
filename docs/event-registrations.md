@@ -37,7 +37,8 @@ Example `form_data`:
 
 Display rules:
 
-- The paginated table displays the union of top-level field labels across the entire event history, ten fields at a time. Missing values appear as a dash; nested values link readers to the full submission details. Labels are preserved exactly and sorted in database order. Selecting a registration shows its complete submitted data in a sticky side panel on desktop; on narrow screens the panel follows the list and the selection link jumps to it. Only the selected submission’s details are rendered. Selection remains scoped to the current page and uses the displayed position; the database ID is not exposed by this view.
+- The full-width table shows the registration ID, database creation time, and every field path found across the filtered registrations. Nested objects flatten into separate columns, arrays show item counts, and the details drawer shows the complete submission.
+- The default Toronto date range starts at the last completed session's end, or 30 days ago when no session has ended. Staff can adjust the range to minute precision or reset it to the default. Historical rows without a timestamp remain stored in the database.
 - Primitive values display as labeled fields. Zero remains zero, booleans display as Yes/No, and missing/null/empty strings display as a dash.
 - Nested objects become labeled groups. Fields may differ between events, submissions and repeated entries.
 - Arrays of objects become numbered, individually collapsible entries. Repeaters may contain further groups or repeaters, such as attendees with children. Entries initially open inside the details panel so staff can read them without opening every child.
@@ -47,7 +48,7 @@ Display rules:
 
 Migration 045 adds an invoker-security read RPC, `event_registration_page`. Migration 046 converts the legacy data, updates that reader, and adds `event_registration_table`, which discovers event field labels in SQL and returns bounded pages of labels and submissions. Both readers use an `(event_id, id)` index for ordered paging. With migration 054, page loads and browser refreshes show accepted submissions already stored in Supabase. Old snapshot links still open the current page. The CMS adds no live updates or submission notifications. Both RPCs retain RLS and explicitly require `events.view`. An event without entries displays the empty state.
 
-All JSON interpretation and rendering run in Server Components/backend helpers. The browser receives markup for the current page and uses native accessible disclosure controls. Label discovery and the exact count still scan the event's entries, so their cost grows with registration history even though page payloads are bounded.
+Migration 085 adds a nullable database-generated creation timestamp and leaves existing submissions undated. The new RPC applies the date range before counting rows, discovering field paths, and returning the current 25-row page. The server flattens only that page. Opening the drawer fetches one original submission under the existing event-view permission. No new index is required for this rollout.
 
 Migration 046 also provides `append_browser_event_registration(event_id, form_id, entry)` for the public website's server endpoint. It accepts only JSON objects, checks and locks the published event and its current Cognito form, and inserts one row. It is invoker-security and executable only by `service_role`; no direct browser access is granted. It does not recheck availability after Cognito submission. Existing authenticated reads require `events.view`, and deleting the parent event deletes its registrations.
 
@@ -55,7 +56,7 @@ Entries delivered by the browser are unverified: the RPC cannot establish that C
 
 ## Verification
 
-- `node scripts/test-registration-table.cjs`: bounded-table display values, column validation, missing and complex values. A disposable PostgreSQL fixture at `scripts/fixtures/registration-table.sql` covers full-history columns, permissions, pagination and legacy snapshot parameters; run it only against a fresh disposable database. The fixture uses a simplified permission helper, so live canonical permission and integration testing are still required.
+- Run `node --test scripts/test-registration-table.mjs` for field formatting, Toronto time boundaries, and recurrence checks. Run `psql -X -f scripts/fixtures/event-registration-created-at.sql` against an empty disposable database to verify the migration, append flow, pagination, and authorization.
 
 - Historical runner (not present in this checkout): `node scripts/test-event-registrations.cjs`: arbitrary fields, nested/multiple repeaters, mixed arrays, zero/false, empty values, unusually deep data, escaped markup and invalid collection shapes. The preview regression was established failing before implementation.
 - Historical runner (not present in this checkout): `node scripts/test-event-registrations-db.cjs <psql connection arguments>`: fresh disposable database only. Loads actual migrations 039/045 and canonical permission functions from migration 036; fixture DDL/data and assertions roll back. Covers page slices/order/count, nested JSON preservation, missing/empty documents, invalid bounds, anonymous grants, inactive users, explicit permission overrides, invoker security and RLS.

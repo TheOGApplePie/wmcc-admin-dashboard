@@ -41,3 +41,13 @@ export function formatTorontoDateTime(value: Date | string): string {
     timeZone: EVENT_TIME_ZONE,
   });
 }
+
+const registrationTimestampFormat = new Intl.DateTimeFormat("en-CA", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: EVENT_TIME_ZONE,
+});
+
+export function formatRegistrationTimestamp(value: string | null): string {
+  return value ? registrationTimestampFormat.format(new Date(value)) : "—";
+}

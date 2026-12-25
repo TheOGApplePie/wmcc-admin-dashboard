@@ -4,13 +4,12 @@ import { createClient } from "@/utils/supabase/server";
 import type { Availability } from "./components/RegistrationAvailability";
 
 export async function readRegistrants({
-  eventId, page, pageSize, columnPage, columnPageSize,
+  eventId, page, from, to,
 }: {
   eventId: number;
   page: number;
-  pageSize: number;
-  columnPage: number;
-  columnPageSize: number;
+  from: string | null;
+  to: string | null;
 }) {
   const supabase = await createClient();
   const startedAt = performance.now();
@@ -31,10 +30,9 @@ export async function readRegistrants({
     logRead(1, availabilityError?.code === "42501" ? "denied" : "availability_error");
     throw new Error("Unable to load registration availability.");
   }
-  const { data, error } = await supabase.rpc("event_registration_table", {
-    p_event_id: eventId, p_page: page, p_page_size: pageSize,
-    p_column_page: columnPage, p_column_page_size: columnPageSize,
-  }).single<{ total: number; registrations: unknown; column_total: number; columns: unknown }>();
+  const { data, error } = await supabase.rpc("event_registrations_by_date", {
+    p_event_id: eventId, p_page: page, p_from: from, p_to: to,
+  }).single<{ total: number; registrations: unknown; columns: unknown }>();
   let outcome = "ok";
   if (error?.code === "42501") outcome = "denied";
   else if (error) outcome = "table_error";

@@ -116,11 +116,13 @@ export default function InspectorPanel({
 
       <Link href={`/dashboard/announcements/${selected.id}/history`} className="text-sm font-semibold text-teal">View change history</Link>
       <div className="flex flex-col gap-2">
-        {canEdit && selected.review_state === "draft" && <button type="button" disabled={working} onClick={() => transition("submit")} className="rounded-xl bg-teal px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Submit for review</button>}
-        {canPublish && selected.review_state === "pending" && <>
+        {canEdit && !canPublish && selected.review_state === "draft" && <button type="button" disabled={working} onClick={() => transition("submit")} className="rounded-xl bg-teal px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Submit for review</button>}
+        {canPublish && (selected.review_state === "draft" || selected.review_state === "pending") &&
           <button type="button" disabled={working} onClick={() => transition("approve")} className="rounded-xl bg-teal px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Approve publication</button>
+        }
+        {canPublish && selected.review_state === "pending" &&
           <button type="button" disabled={working} onClick={() => transition("reject")} className="rounded-xl border border-line px-3 py-2 text-sm">Request changes</button>
-        </>}
+        }
         {canPublish && selected.review_state === "approved" && <button type="button" disabled={working} onClick={() => transition("withdraw")} className="rounded-xl border border-line px-3 py-2 text-sm">Withdraw</button>}
         {canEdit && selected.review_state === "withdrawn" && <button type="button" disabled={working} onClick={() => transition("reopen")} className="rounded-xl border border-line px-3 py-2 text-sm">Return to draft</button>}
       </div>

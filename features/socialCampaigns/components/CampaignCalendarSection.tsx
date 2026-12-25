@@ -5,10 +5,10 @@ import { getCampaignSuppressions, getSocialCalendarPosts, refreshApprovedCampaig
 import type { SocialCalendarPost, SocialCampaign } from "@/app/schemas/socialCampaigns";
 import SocialPostsCalendar from "./SocialPostsCalendar";
 
-export default function CampaignCalendarSection({ campaign, deliveries, canEdit, canPublish, canDelete, onDeliveriesChanged }: Readonly<{
-  campaign: SocialCampaign; deliveries: SocialCalendarPost[]; canEdit: boolean; canPublish: boolean; canDelete: boolean;
-  onDeliveriesChanged: (deliveries: SocialCalendarPost[]) => void;
+export default function CampaignCalendarSection({ campaign, initialDeliveries, canEdit, canPublish, canDelete }: Readonly<{
+  campaign: SocialCampaign; initialDeliveries: SocialCalendarPost[]; canEdit: boolean; canPublish: boolean; canDelete: boolean;
 }>) {
+  const [deliveries, setDeliveries] = useState(initialDeliveries);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [calendarRefresh, setCalendarRefresh] = useState(0);
@@ -24,7 +24,7 @@ export default function CampaignCalendarSection({ campaign, deliveries, canEdit,
       if (!result?.data?.data || result.data.error) throw new Error(result?.data?.error || result?.serverError || "Could not refresh the schedule.");
       const refreshed = await getSocialCalendarPosts({ campaignId: campaign.id });
       if (!refreshed?.data?.data || refreshed.data.error) throw new Error("The schedule was refreshed, but the posts could not be reloaded.");
-      onDeliveriesChanged(refreshed.data.data); setCalendarRefresh(value => value + 1);
+      setDeliveries(refreshed.data.data); setCalendarRefresh(value => value + 1);
       const { inserted, held } = result.data.data;
       toast.success(`${inserted} new post${inserted === 1 ? "" : "s"} generated${held ? `; ${held} need review` : ""}.`);
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not refresh the schedule."); }
@@ -53,9 +53,9 @@ export default function CampaignCalendarSection({ campaign, deliveries, canEdit,
         {suppressed.length > 0 && <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-xs text-muted">{suppressed.map(item => <li key={`${item.source_schedule_id}:${item.source_date}:${item.milestone}:${item.channel}`}>{item.channel} · T−{item.milestone} for {item.source_date} · {item.reason}{item.retained_source_date ? `; retained occurrence ${item.retained_source_date}` : ""}</li>)}</ul>}
       </div>}
       <SocialPostsCalendar deliveries={deliveries} refreshKey={calendarRefresh} campaignId={null} highlightCampaignId={campaign.id} linkedEventId={campaign.event_id}
-        canEdit={canEdit} canPublish={canPublish} canDelete={canDelete} onCopied={onDeliveriesChanged}
-        onUpdated={updated => onDeliveriesChanged(deliveries.map(item => item.id === updated.id ? updated : item))}
-        onDeleted={id => onDeliveriesChanged(deliveries.filter(item => item.id !== id))}
+        canEdit={canEdit} canPublish={canPublish} canDelete={canDelete} onCopied={setDeliveries}
+        onUpdated={updated => setDeliveries(current => current.map(item => item.id === updated.id ? updated : item))}
+        onDeleted={id => setDeliveries(current => current.filter(item => item.id !== id))}
         editingDelivery={editingDelivery} onEditDelivery={setEditingDelivery} onCloseEditor={() => setEditingDelivery(null)} />
     </section>;
 }

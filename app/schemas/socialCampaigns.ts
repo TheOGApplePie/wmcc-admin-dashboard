@@ -48,7 +48,7 @@ export const CreateCampaignZod = z
     default_channels: z.array(SocialPostChannelZod).refine(channels => new Set(channels).size === channels.length, "Choose each channel only once.").default([]),
     platform_defaults: PlatformDefaultsZod.optional(),
     default_assigned_to: z.uuid().nullable().optional(),
-    launch_occurrence_at: z.iso.datetime().nullable().optional(),
+    launch_occurrence_at: z.iso.datetime({ offset: true }).nullable().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.starts_on && data.ends_on && data.ends_on < data.starts_on) {
@@ -61,6 +61,7 @@ export const CreateCampaignZod = z
   });
 
 export const UpdateCampaignZod = CreateCampaignZod.safeExtend({
+  apply_to_scheduled: z.boolean().optional(),
   version: z.number().int().positive(),
   id: z.uuid(),
   status: CampaignStatusZod,
@@ -93,13 +94,13 @@ export const CampaignPlanPostZod = z.object({
   caption: z.string().max(2200),
   media_items: z.array(SocialMediaItemZod).max(10),
   hashtags: z.array(z.string().trim().min(1).max(100)).max(30),
-  planned_at: z.iso.datetime(),
+  planned_at: z.iso.datetime({ offset: true }),
   origin: z.enum(["automatic", "customized", "manual"]),
   source: z.object({
     schedule_id: z.uuid(),
     source_date: z.iso.date(),
     milestone: MilestoneZod,
-    occurrence_at: z.iso.datetime(),
+    occurrence_at: z.iso.datetime({ offset: true }),
   }).strict().nullable(),
 }).strict().superRefine((post, ctx) => {
   if ((post.origin === "manual") !== (post.source === null)) ctx.addIssue({ code: "custom", path: ["source"], message: "Manual posts and event suggestions must retain their correct source." });

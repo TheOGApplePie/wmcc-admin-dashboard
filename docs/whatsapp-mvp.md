@@ -91,7 +91,7 @@ before enabling delivery.
 Apply migration `084_whatsapp_relink_resume.sql` to test or deploy scheduled
 post resume after relinking and WhatsApp retry delays. The connection check
 uses the existing account ownership migration 035. Apply 084 before the
-email rollout migrations 085–093.
+email rollout migrations 089–097.
 
 1. Apply migration 036 with the worker paused.
 2. Configure the shared `WHATSAPP_API_TOKEN` in the CMS and sender environments.

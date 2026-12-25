@@ -1,5 +1,21 @@
 import { z } from "zod";
-import { SocialMediaItemZod } from "@/app/schemas/socialCampaigns";
+import { SocialMediaItemZod, type SocialCalendarPost } from "@/app/schemas/socialCampaigns";
+
+export const COPY_TARGET_LIMIT = 500;
+export const COPY_TARGET_STATUSES = ["draft", "proposed", "scheduled", "failed"] as const;
+
+export const CopyTargetQuery = z.object({
+  campaignId: z.uuid(),
+  sourceId: z.uuid().optional(),
+  platform: z.enum(["instagram", "whatsapp", "tiktok"]).optional(),
+  status: z.enum(["all", ...COPY_TARGET_STATUSES]),
+  page: z.number().int().min(1).max(100000),
+});
+
+export type CopyTarget = Pick<SocialCalendarPost, "id" | "version" | "channel" | "status"> & {
+  title: string;
+  display_at: string;
+};
 
 export const COPY_FIELDS = {
   caption: "Caption / message",
@@ -24,7 +40,7 @@ export const CopyPostDetailsZod = z
     targets: z
       .array(z.object({ id: z.uuid(), version: z.number().int().positive() }))
       .min(1)
-      .max(500),
+      .max(COPY_TARGET_LIMIT),
   })
   .superRefine((input, ctx) => {
     if (!input.source_id && !input.platform) ctx.addIssue({ code: "custom", message: "Choose a source post or campaign platform." });
